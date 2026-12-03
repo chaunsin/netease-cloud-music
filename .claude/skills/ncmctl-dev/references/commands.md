@@ -109,13 +109,13 @@ The scheduler creates fresh command instances and copies embedded option structs
 
 After a successful remote logout, call `api.Client.Close` exactly once before deleting local state: `Close` synchronizes XEAPI, anonymous-token, and Cookie data, so a later deferred close can recreate files that were just removed. Always remove `cookie.json` and `xeapi.yaml` under `Network.HomeDir`; remove `anonymous_token` only when `--clear-anonymous-token` is set. Preserve `header.yaml`, logs, databases, and any custom Cookie path selected through configuration.
 
-### `ncm --tag`
+### `ncm --no-tag` and `--tag`
 
-The existing flag is historically inverted: the default `false` writes tags, while passing `--tag` disables tag writing. Keep the documentation explicit. A future semantic cleanup is a behavior change and needs compatibility handling rather than a documentation-only rename.
+`--no-tag` disables tag writing; tags are written by default. The historical `--tag` flag is inverted (passing it also disables tag writing), so it is kept only as a deprecated alias with the old behavior for existing scripts.
 
 ### `download --tag`
 
-The flag is retained for compatibility but tag writing is not implemented. Do not advertise it as functional until the implementation and focused metadata tests exist.
+The flag is deprecated and retained only for compatibility; tag writing is not implemented. Do not advertise it as functional until the implementation and focused metadata tests exist.
 
 ### `curl --method`
 

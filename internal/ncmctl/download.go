@@ -102,6 +102,7 @@ func (c *Download) addFlags() {
 	c.cmd.PersistentFlags().StringVarP(&c.opts.ImmerseType, "immerse-type", "", "c51", "immersive-audio type sent to the player URL endpoint")
 	c.cmd.PersistentFlags().BoolVar(&c.opts.Strict, "strict", false, "skip a song when the exact requested quality is unavailable")
 	c.cmd.PersistentFlags().BoolVar(&c.opts.Tag, "tag", true, "reserved for compatibility; download tag writing is not implemented")
+	_ = c.cmd.PersistentFlags().MarkDeprecated("tag", "download does not write tags; the flag has no effect")
 }
 
 func (c *Download) validate() error {

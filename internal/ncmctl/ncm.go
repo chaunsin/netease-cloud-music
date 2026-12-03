@@ -28,7 +28,8 @@ import (
 type NCMOpts struct {
 	Output   string // 生成文件路径
 	Parallel int64
-	Tag      bool
+	NoTag    bool
+	Tag      bool // Deprecated: 与 NoTag 等价的历史反向参数
 }
 
 type NCM struct {
@@ -72,7 +73,10 @@ func (c *NCM) Command() *cobra.Command {
 func (c *NCM) addFlags() {
 	c.cmd.PersistentFlags().StringVarP(&c.opts.Output, "output", "o", "./ncm", "directory for decoded music files")
 	c.cmd.PersistentFlags().Int64VarP(&c.opts.Parallel, "parallel", "p", 10, "maximum concurrent decodes (1-50)")
-	c.cmd.PersistentFlags().BoolVar(&c.opts.Tag, "tag", false, "disable audio tag writing (tags are written by default)")
+	c.cmd.PersistentFlags().BoolVar(&c.opts.NoTag, "no-tag", false, "disable audio tag writing (tags are written by default)")
+	// --tag 历史上语义相反(传入反而关闭写标签), 为兼容旧脚本保留行为并标记废弃.
+	c.cmd.PersistentFlags().BoolVar(&c.opts.Tag, "tag", false, "deprecated inverted alias of --no-tag")
+	_ = c.cmd.PersistentFlags().MarkDeprecated("tag", "it disables tag writing despite its name; use --no-tag instead")
 }
 
 func (c *NCM) validate() error {
@@ -269,7 +273,7 @@ func (c *NCM) decode(filename string) error {
 	}
 
 	// 设置歌曲tag相关信息
-	if !c.opts.Tag {
+	if !c.opts.NoTag && !c.opts.Tag {
 		if err := tag.NewFromNCM(_ncm.NCM, tmp.Name()); err != nil {
 			_ = os.Remove(tmp.Name())
 			return fmt.Errorf("NewFromNCM: %w", err)

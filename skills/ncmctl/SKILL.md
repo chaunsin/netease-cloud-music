@@ -128,7 +128,7 @@ ncmctl download -l lossless \
 ncmctl ncm '/path/to/ncm/files' -o ./decoded -p 10
 ```
 
-The historical `ncm --tag` flag is inverted: tags are written by default, and passing `--tag` disables tag writing.
+Tags are written by default; pass `ncm --no-tag` to disable them. The deprecated `ncm --tag` flag is inverted and behaves the same as `--no-tag`.
 
 ### Monitor local API traffic
 
