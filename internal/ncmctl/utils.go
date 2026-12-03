@@ -70,7 +70,15 @@ func writeFile(cmd *cobra.Command, out string, data []byte) error {
 var (
 	urlPattern = "/(song|artist|album|playlist)\\?id=(\\d+)"
 	reg        = regexp.MustCompile(urlPattern)
+
+	// outputExtensionPattern 限制输出文件扩展名, 避免服务端或元数据中的特殊字符构造路径.
+	outputExtensionPattern = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
 )
+
+// validOutputExtension reports whether ext is safe to append to an output file name.
+func validOutputExtension(ext string) bool {
+	return outputExtensionPattern.MatchString(ext)
+}
 
 func Parse(source string) (string, int64, error) {
 	// 歌曲id

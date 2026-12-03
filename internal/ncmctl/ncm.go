@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/cheggaaa/pb/v3"
 	"github.com/spf13/cobra"
@@ -27,7 +28,8 @@ import (
 type NCMOpts struct {
 	Output   string // 生成文件路径
 	Parallel int64
-	Tag      bool
+	NoTag    bool
+	Tag      bool // Deprecated: 与 NoTag 等价的历史反向参数
 }
 
 type NCM struct {
@@ -71,7 +73,10 @@ func (c *NCM) Command() *cobra.Command {
 func (c *NCM) addFlags() {
 	c.cmd.PersistentFlags().StringVarP(&c.opts.Output, "output", "o", "./ncm", "directory for decoded music files")
 	c.cmd.PersistentFlags().Int64VarP(&c.opts.Parallel, "parallel", "p", 10, "maximum concurrent decodes (1-50)")
-	c.cmd.PersistentFlags().BoolVar(&c.opts.Tag, "tag", false, "disable audio tag writing (tags are written by default)")
+	c.cmd.PersistentFlags().BoolVar(&c.opts.NoTag, "no-tag", false, "disable audio tag writing (tags are written by default)")
+	// --tag 历史上语义相反(传入反而关闭写标签), 为兼容旧脚本保留行为并标记废弃.
+	c.cmd.PersistentFlags().BoolVar(&c.opts.Tag, "tag", false, "deprecated inverted alias of --no-tag")
+	_ = c.cmd.PersistentFlags().MarkDeprecated("tag", "it disables tag writing despite its name; use --no-tag instead")
 }
 
 func (c *NCM) validate() error {
@@ -102,8 +107,9 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 	}
 
 	var (
-		sema = semaphore.NewWeighted(c.opts.Parallel)
-		bar  = pb.Full.Start64(int64(len(fileList)))
+		sema   = semaphore.NewWeighted(c.opts.Parallel)
+		bar    = pb.Full.Start64(int64(len(fileList)))
+		failed atomic.Int64
 	)
 	defer bar.Finish()
 
@@ -113,10 +119,12 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 		}
 
 		go func(file string) {
+			// 先注册释放, 保证 recover 里的 failed 计数在信号量释放之前完成.
+			defer sema.Release(1)
 			defer func() {
-				sema.Release(1)
-
 				if x := recover(); x != nil {
+					failed.Add(1)
+
 					stack := string(debug.Stack())
 					c.cmd.Printf("decode fail [%s]: %v, stack: %v\n", file, x, stack)
 					c.l.Errorf("decode fail [%s]: %v, stack:%v", file, x, stack)
@@ -124,6 +132,8 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 			}()
 
 			if err := c.decode(file); err != nil {
+				failed.Add(1)
+
 				c.cmd.Printf("decode[%s]: %v\n", file, err)
 				c.l.Errorf("decode[%s]: %v", file, err)
 				return
@@ -135,6 +145,10 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 
 	if err := sema.Acquire(ctx, c.opts.Parallel); err != nil {
 		return fmt.Errorf("wait: %w", err)
+	}
+
+	if n := failed.Load(); n > 0 {
+		return fmt.Errorf("%d of %d files failed to decode", n, len(fileList))
 	}
 	return nil
 }
@@ -231,9 +245,15 @@ func (c *NCM) decode(filename string) error {
 		_filename = filepath.Base(filename)
 		ext       = filepath.Ext(_filename)
 		name      = utils.Filename(strings.TrimSuffix(_filename, ext), "_")
-		extend    = utils.Ternary(format == "", strings.TrimPrefix(ext, "."), format)
-		dest      = filepath.Join(c.opts.Output, name+"."+extend)
+		extend    = strings.ToLower(format)
 	)
+
+	// 元数据中的 format 来自文件内容, 不合法时回退到源文件扩展名.
+	if !validOutputExtension(extend) {
+		extend = strings.TrimPrefix(ext, ".")
+	}
+
+	dest := filepath.Join(c.opts.Output, name+"."+extend)
 
 	if mkdirErr := utils.MkdirIfNotExist(c.opts.Output, 0o755); mkdirErr != nil {
 		return fmt.Errorf("MkdirIfNotExist: %w", mkdirErr)
@@ -253,7 +273,7 @@ func (c *NCM) decode(filename string) error {
 	}
 
 	// 设置歌曲tag相关信息
-	if !c.opts.Tag {
+	if !c.opts.NoTag && !c.opts.Tag {
 		if err := tag.NewFromNCM(_ncm.NCM, tmp.Name()); err != nil {
 			_ = os.Remove(tmp.Name())
 			return fmt.Errorf("NewFromNCM: %w", err)

@@ -46,14 +46,12 @@ func fixBlockSize(src []byte) []byte {
 }
 
 func pkcs7UnPadding(src []byte) ([]byte, error) {
-	var (
-		length    = len(src)
-		unPadding = int(src[length-1])
-	)
+	length := len(src)
 	if length == 0 {
 		return nil, errors.New("pkcs7: invalid length")
 	}
 
+	unPadding := int(src[length-1])
 	if unPadding > length || unPadding == 0 {
 		return nil, errors.New("pkcs7: invalid unPadding")
 	}

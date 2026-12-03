@@ -272,8 +272,8 @@ Decode local `.ncm` files without logging in.
 ncmctl ncm '/path/to/file.ncm' --output ./decoded
 ncmctl ncm '/path/to/directory' --output ./decoded --parallel 10
 
-# Historical inverted flag: this disables tag writing
-ncmctl ncm '/path/to/file.ncm' --tag
+# Disable tag writing
+ncmctl ncm '/path/to/file.ncm' --no-tag
 ```
 
 Every positional path is treated as an input. Set the destination only with `-o`/`--output`; for example, use `ncmctl ncm '/path/to/directory' -o .` to write to the current directory.
@@ -284,7 +284,8 @@ A missing path or an explicitly provided non-`.ncm` file returns an error before
 | --- | --- | --- |
 | `-o, --output` | `./ncm` | Output directory |
 | `-p, --parallel` | 10 | Concurrent decodes, 1-50 |
-| `--tag` | false | Despite its name, setting it disables tag writing |
+| `--no-tag` | false | Disable tag writing |
+| `--tag` | false | Deprecated and inverted: setting it disables tag writing; use `--no-tag` |
 
 Tags are written by default for supported MP3 and FLAC output. Directory traversal rejects paths deeper than three levels. Existing destination names are preserved by adding a numeric suffix.
 
