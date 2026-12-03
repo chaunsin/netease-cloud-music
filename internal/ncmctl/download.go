@@ -224,6 +224,10 @@ func (c *Download) execute(ctx context.Context, args []string) error {
 	if err := sema.Acquire(ctx, c.opts.Parallel); err != nil {
 		return fmt.Errorf("wait: %w", err)
 	}
+
+	if n := failed.Load(); n > 0 {
+		return fmt.Errorf("%d of %d downloads failed", n, total)
+	}
 	return nil
 }
 
@@ -311,13 +315,13 @@ func (c *Download) inputParse(ctx context.Context, args []string, request *weapi
 			list = append(list, songs...)
 		case "artist":
 			for _, id := range ids {
-				for i := 1; ; i++ {
+				for page := 1; ; page++ {
 					artist, err := request.ArtistSongs(ctx, &weapi.ArtistSongsReq{
 						Id:           id,
 						PrivateCloud: "true",
 						WorkType:     1,
 						Order:        "hot",
-						Offset:       int64(i),
+						Offset:       int64(page), // 沿用原语义: 第几页, 重叠歌曲由 set 去重
 						Limit:        500,
 					})
 					if err != nil {
@@ -330,10 +334,6 @@ func (c *Download) inputParse(ctx context.Context, args []string, request *weapi
 
 					if len(artist.Songs) == 0 {
 						c.l.Warnf("ArtistSongs(%v) songs is empty", id)
-						break
-					}
-
-					if !artist.More {
 						break
 					}
 
@@ -353,6 +353,10 @@ func (c *Download) inputParse(ctx context.Context, args []string, request *weapi
 							AlbumId: v.Al.Id,
 							Time:    v.Dt,
 						})
+					}
+
+					if !artist.More {
+						break
 					}
 					// Pending: 处理版权,状态等有效性校验
 				}
@@ -569,10 +573,15 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 		return msg
 	}
 
+	drd := downResp.Data[0]
+
+	ext := strings.ToLower(drd.Type)
+	if !validOutputExtension(ext) {
+		return fmt.Errorf("unexpected download file type %q", drd.Type)
+	}
+
 	var (
-		// drd      = downResp.Data
-		drd      = downResp.Data[0]
-		dest     = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s.%s", music.ArtistString(), music.NameString(), strings.ToLower(drd.Type)))
+		dest     = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s.%s", music.ArtistString(), music.NameString(), ext))
 		tempName = fmt.Sprintf("download-*-%s.tmp", music.NameString())
 	)
 
@@ -629,7 +638,7 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 
 	// 避免文件重名
 	for i := 1; utils.FileExists(dest); i++ {
-		dest = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s(%d).%s", music.ArtistString(), music.NameString(), i, strings.ToLower(drd.Type)))
+		dest = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s(%d).%s", music.ArtistString(), music.NameString(), i, ext))
 	}
 	// 显示关闭文件避免Windows系统无法重命名错误: The process cannot access the file because it is being used by another process
 	if err := file.Close(); err != nil {

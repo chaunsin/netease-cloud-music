@@ -76,6 +76,9 @@ func decodeKey(rs io.ReadSeeker) ([]byte, error) {
 		return nil, err
 	}
 	// deKeyData[:17] = len("neteasecloudmusic") = 17
+	if len(deKeyData) <= 17 {
+		return nil, fmt.Errorf("invalid ncm key length: %d", len(deKeyData))
+	}
 	return buildKeyBox(deKeyData[17:]), nil
 }
 
@@ -186,10 +189,17 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 	}
 
 	// 22 = len(`163 key(Don't modify):`)
+	if len(metadata) < 22 {
+		return nil, fmt.Errorf("invalid ncm metadata length: %d", len(metadata))
+	}
+
 	modifyData := make([]byte, base64.StdEncoding.DecodedLen(len(metadata)-22))
-	if _, err = base64.StdEncoding.Decode(modifyData, metadata[22:]); err != nil {
+
+	n, err := base64.StdEncoding.Decode(modifyData, metadata[22:])
+	if err != nil {
 		return nil, fmt.Errorf("base64.Decode: %w", err)
 	}
+	modifyData = modifyData[:n]
 	// fmt.Println("modifyData length:", len(modifyData))
 
 	data, err := decryptAes128Ecb(aesModifyKey, fixBlockSize(modifyData))
@@ -214,6 +224,10 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 		}
 	default:
 		return nil, fmt.Errorf("unsupported metadata type %q", meta.mt)
+	}
+
+	if meta.music == nil && meta.dj == nil {
+		return nil, errors.New("empty ncm metadata")
 	}
 	return &meta, nil
 }
@@ -478,10 +492,17 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 			}
 
 			// 22 = len(`163 key(Don't modify):`)
+			if len(metadata) < 22 {
+				return nil, fmt.Errorf("invalid ncm metadata length: %d", len(metadata))
+			}
+
 			modifyData := make([]byte, base64.StdEncoding.DecodedLen(len(metadata)-22))
-			if _, err = base64.StdEncoding.Decode(modifyData, metadata[22:]); err != nil {
+
+			n, err := base64.StdEncoding.Decode(modifyData, metadata[22:])
+			if err != nil {
 				return nil, err
 			}
+			modifyData = modifyData[:n]
 
 			meta, err := decryptAes128Ecb(aesModifyKey, fixBlockSize(modifyData))
 			if err != nil {
@@ -505,6 +526,10 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 				}
 			default:
 				return nil, fmt.Errorf("unknown ncm meta type: %s", md.mt)
+			}
+
+			if md.music == nil && md.dj == nil {
+				return nil, errors.New("empty ncm metadata")
 			}
 
 			ncm.metadata = &md
