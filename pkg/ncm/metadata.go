@@ -146,7 +146,7 @@ func (m *Metadata) AudioFormat() string {
 	}
 
 	format = strings.ToLower(strings.TrimSpace(format))
-	if len(format) == 0 || len(format) > 8 {
+	if format == "" || len(format) > 8 {
 		return "mp3"
 	}
 

@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http/httputil"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -581,7 +580,7 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	}
 
 	var (
-		dest     = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s.%s", music.ArtistString(), music.NameString(), ext))
+		base     = fmt.Sprintf("%s - %s", music.ArtistString(), music.NameString())
 		tempName = fmt.Sprintf("download-*-%s.tmp", music.NameString())
 	)
 
@@ -590,6 +589,7 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	if err != nil {
 		return fmt.Errorf("CreateTemp: %w", err)
 	}
+	defer func() { _ = os.Remove(file.Name()) }()
 	defer file.Close()
 
 	bar.SetTotal(drd.Size)
@@ -597,7 +597,6 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	// 下载
 	resp, err := cli.Download(ctx, drd.Url, nil, nil, file, bar) //nolint:bodyclose // Download owns and closes the response body.
 	if err != nil {
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("download: %w", err)
 	}
 
@@ -612,22 +611,19 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 
 	size := resp.ContentLength
 	c.l.Debugf("id=%v status=%d downloadUrl=%v wantLevel=%v-%v realLevel=%v-%v encodeType=%v type=%v size=%vM,%vKB free=%v tempFile=%s outDir=%s",
-		drd.Id, resp.StatusCode, drd.Url, c.opts.Level, br, drd.Level, drd.Br, drd.EncodeType, drd.Type, size/utils.MB, size, types.Free(drd.Fee), file.Name(), dest)
+		drd.Id, resp.StatusCode, drd.Url, c.opts.Level, br, drd.Level, drd.Br, drd.EncodeType, drd.Type, size/utils.MB, size, types.Free(drd.Fee), file.Name(), c.opts.Output)
 
 	// 校验md5文件完整性
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("seek: %w", err)
 	}
 
 	m := md5.New() //nolint:gosec // The remote API provides only an MD5 checksum for this file.
 	if _, err := io.Copy(m, file); err != nil {
-		_ = os.Remove(file.Name())
 		return err
 	}
 
 	if m := hex.EncodeToString(m.Sum(nil)); m != drd.Md5 {
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("file %v md5 not match, want=%s, got=%s", file.Name(), drd.Md5, m)
 	}
 
@@ -636,21 +632,18 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	//
 	// }
 
-	// 显示关闭文件避免Windows系统无法重命名错误: The process cannot access the file because it is being used by another process
+	// 显式关闭文件避免Windows系统无法重命名错误: The process cannot access the file because it is being used by another process
 	if err := file.Close(); err != nil {
 		c.l.Errorf("close %s file err: %s", file.Name(), err)
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("close temp file: %w", err)
 	}
 
-	dest, err = reserveOutputPath(c.opts.Output, fmt.Sprintf("%s - %s", music.ArtistString(), music.NameString()), ext)
-	if err != nil {
-		_ = os.Remove(file.Name())
-		return fmt.Errorf("reserve output: %w", err)
+	dest, reserveErr := reserveOutputPath(c.opts.Output, base, ext)
+	if reserveErr != nil {
+		return fmt.Errorf("reserve output: %w", reserveErr)
 	}
 
 	if err := os.Rename(file.Name(), dest); err != nil {
-		_ = os.Remove(file.Name())
 		_ = os.Remove(dest)
 		return fmt.Errorf("rename: %w", err)
 	}

@@ -244,38 +244,35 @@ func (c *NCM) decode(filename string) error {
 	if err != nil {
 		return fmt.Errorf("CreateTemp: %w", err)
 	}
+
 	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	defer tmp.Close()
 
 	c.l.Debugf("tempdir: %s", tmpName)
 
 	if err := _ncm.DecodeMusic(tmp); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return fmt.Errorf("DecodeMusic: %w", err)
 	}
 
-	// 显示关闭文件, 避免 Windows 上标签写入与重命名时文件被占用.
+	// 显式关闭文件, 避免 Windows 上标签写入与重命名时文件被占用.
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
 		return fmt.Errorf("close temp file: %w", err)
 	}
 
 	// 设置歌曲tag相关信息
 	if !c.opts.Tag {
 		if err := tag.NewFromNCM(_ncm.NCM, tmpName); err != nil {
-			_ = os.Remove(tmpName)
 			return fmt.Errorf("NewFromNCM: %w", err)
 		}
 	}
 
-	dest, err := reserveOutputPath(c.opts.Output, name, extend)
-	if err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("reserve output: %w", err)
+	dest, reserveErr := reserveOutputPath(c.opts.Output, name, extend)
+	if reserveErr != nil {
+		return fmt.Errorf("reserve output: %w", reserveErr)
 	}
 
 	if err := os.Rename(tmpName, dest); err != nil {
-		_ = os.Remove(tmpName)
 		_ = os.Remove(dest)
 		return fmt.Errorf("rename: %w", err)
 	}

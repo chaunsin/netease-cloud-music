@@ -48,3 +48,39 @@ func TestReserveOutputPath(t *testing.T) {
 		assert.FileExists(t, path)
 	}
 }
+
+func TestConcurrentOutputReservations(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	type result struct {
+		path string
+		err  error
+	}
+
+	const workers = 12
+
+	results := make(chan result, workers)
+	start := make(chan struct{})
+
+	for range workers {
+		go func() {
+			<-start
+
+			path, err := reserveOutputPath(dir, "song", "flac")
+			results <- result{path: path, err: err}
+		}()
+	}
+
+	close(start)
+
+	seen := make(map[string]bool)
+
+	for range workers {
+		r := <-results
+		require.NoError(t, r.err)
+		assert.False(t, seen[r.path], r.path)
+		seen[r.path] = true
+	}
+}

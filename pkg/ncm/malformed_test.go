@@ -8,6 +8,7 @@ import (
 	"crypto/aes"
 	"encoding/base64"
 	"encoding/binary"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -124,64 +125,6 @@ func TestDecodeMetaRejectsShortMetadata(t *testing.T) {
 	require.ErrorContains(t, err, "invalid ncm metadata length")
 }
 
-// encryptTestNCMKey builds an NCM header whose key block decrypts to a valid
-// key box, so tests can drive FromReadSeeker past key decoding.
-func encryptTestNCMKey(t *testing.T) []byte {
-	t.Helper()
-
-	block, err := aes.NewCipher(aesCoreKey)
-	require.NoError(t, err)
-
-	// 17-byte prefix + 15 key bytes + 16 bytes of PKCS#7 padding.
-	plain := append([]byte("neteasecloudmusic"), bytes.Repeat([]byte{0x01}, 15)...)
-	plain = append(plain, bytes.Repeat([]byte{aes.BlockSize}, aes.BlockSize)...)
-
-	cipherText := make([]byte, len(plain))
-
-	for i := 0; i < len(plain); i += aes.BlockSize {
-		block.Encrypt(cipherText[i:i+aes.BlockSize], plain[i:i+aes.BlockSize])
-	}
-
-	for i := range cipherText {
-		cipherText[i] ^= 0x64
-	}
-
-	var buf []byte
-
-	buf = append(buf, "CTENFDAM"...)
-	buf = append(buf, 0x00, 0x00)
-	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(cipherText)))
-	return append(buf, cipherText...)
-}
-
-// encryptTestMetadata encodes mt:payload the same way real NCM files store it.
-func encryptTestMetadata(t *testing.T, mt, payload string) []byte {
-	t.Helper()
-
-	block, err := aes.NewCipher(aesModifyKey)
-	require.NoError(t, err)
-
-	plain := []byte(mt + ":" + payload)
-	pad := aes.BlockSize - len(plain)%aes.BlockSize
-	plain = append(plain, bytes.Repeat([]byte{byte(pad)}, pad)...)
-
-	cipherText := make([]byte, len(plain))
-
-	for i := 0; i < len(plain); i += aes.BlockSize {
-		block.Encrypt(cipherText[i:i+aes.BlockSize], plain[i:i+aes.BlockSize])
-	}
-
-	meta := []byte("163 key(Don't modify):" + base64.StdEncoding.EncodeToString(cipherText))
-	for i := range meta {
-		meta[i] ^= 0x63
-	}
-
-	var buf []byte
-
-	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(meta)))
-	return append(buf, meta...)
-}
-
 func TestDecodeKeyRejectsShortKeyRead(t *testing.T) {
 	t.Parallel()
 
@@ -269,40 +212,127 @@ func TestFromReadSeekerRejectsEmptyMetadataObject(t *testing.T) {
 func TestAudioFormat(t *testing.T) {
 	t.Parallel()
 
-	tests := map[string]struct {
-		meta *Metadata
-		want string
-	}{
-		"nil": {
-			meta: nil,
-			want: "mp3",
-		},
-		"music": {
-			meta: &Metadata{mt: MetadataTypeMusic, music: &MetadataMusic{Format: " FLAC "}},
-			want: "flac",
-		},
-		"dj": {
-			meta: &Metadata{mt: MetadataTypeDJ, dj: &MetadataDJ{MainMusic: MetadataMusic{Format: "flac"}}},
-			want: "flac",
-		},
-		"empty": {
-			meta: &Metadata{mt: MetadataTypeMusic, music: &MetadataMusic{}},
-			want: "mp3",
-		},
-		"invalid characters": {
-			meta: &Metadata{mt: MetadataTypeMusic, music: &MetadataMusic{Format: "../mp3"}},
-			want: "mp3",
-		},
-		"too long": {
-			meta: &Metadata{mt: MetadataTypeMusic, music: &MetadataMusic{Format: "abcdefghi"}},
-			want: "mp3",
-		},
+	var meta *Metadata
+	require.Equal(t, "mp3", meta.AudioFormat())
+
+	meta = new(Metadata)
+	meta.mt = MetadataTypeDJ
+	meta.dj = new(MetadataDJ)
+	meta.dj.MainMusic.Format = " FLAC "
+	require.Equal(t, "flac", meta.AudioFormat())
+
+	meta.mt = MetadataTypeMusic
+	meta.music = new(MetadataMusic)
+
+	for format, want := range map[string]string{"": "mp3", "../mp3": "mp3", "abcdefghi": "mp3"} {
+		meta.music.Format = format
+		require.Equal(t, want, meta.AudioFormat(), format)
+	}
+}
+
+func TestDeclaredLengthLimits(t *testing.T) {
+	t.Parallel()
+
+	key := binary.LittleEndian.AppendUint32([]byte("CTENFDAM\x00\x00"), maxKeyLen+1)
+	_, err := DecodeKey(bytes.NewReader(key))
+	require.ErrorContains(t, err, "invalid ncm key length")
+
+	meta := binary.LittleEndian.AppendUint32(encryptTestNCMKey(t), maxMetaLen+1)
+	_, err = DecodeMeta(bytes.NewReader(meta))
+	require.ErrorContains(t, err, "invalid ncm metadata length")
+	_, err = FromReadSeeker(bytes.NewReader(meta))
+	require.ErrorContains(t, err, "invalid ncm metadata length")
+}
+
+func TestTruncatedCover(t *testing.T) {
+	t.Parallel()
+
+	header := append(encryptTestNCMKey(t), make([]byte, 13)...)
+	for _, size := range []uint32{1, 9} {
+		data := binary.LittleEndian.AppendUint32(header, size)
+		data = append(data, pngPrefix...)
+		require.Error(t, DecodeCover(bytes.NewReader(data), io.Discard))
+
+		_, err := FromReadSeeker(bytes.NewReader(data))
+		require.Error(t, err)
+	}
+}
+
+func TestCoverShortReadsPreserveAudioOffset(t *testing.T) {
+	t.Parallel()
+
+	header := append(encryptTestNCMKey(t), make([]byte, 13)...)
+	data := binary.LittleEndian.AppendUint32(header, 8)
+	data = append(data, pngPrefix...)
+	data = append(data, 0x42)
+	reader := &shortReadSeeker{ReadSeeker: bytes.NewReader(data), max: 2}
+
+	n, err := FromReadSeeker(reader)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(data)-1), n.musicOffset)
+
+	var buf bytes.Buffer
+	require.NoError(t, n.DecodeCover(&buf))
+	require.Equal(t, pngPrefix, buf.Bytes())
+	buf.Reset()
+	require.NoError(t, DecodeCover(reader, &buf))
+	require.Equal(t, pngPrefix, buf.Bytes())
+}
+
+// encryptTestNCMKey builds an NCM header whose key block decrypts to a valid
+// key box, so tests can drive FromReadSeeker past key decoding.
+func encryptTestNCMKey(t *testing.T) []byte {
+	t.Helper()
+
+	block, err := aes.NewCipher(aesCoreKey)
+	require.NoError(t, err)
+
+	// 17-byte prefix + 15 key bytes + 16 bytes of PKCS#7 padding.
+	plain := append([]byte("neteasecloudmusic"), bytes.Repeat([]byte{0x01}, 15)...)
+	plain = append(plain, bytes.Repeat([]byte{aes.BlockSize}, aes.BlockSize)...)
+
+	cipherText := make([]byte, len(plain))
+
+	for i := 0; i < len(plain); i += aes.BlockSize {
+		block.Encrypt(cipherText[i:i+aes.BlockSize], plain[i:i+aes.BlockSize])
 	}
 
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			require.Equal(t, tt.want, tt.meta.AudioFormat())
-		})
+	for i := range cipherText {
+		cipherText[i] ^= 0x64
 	}
+
+	var buf []byte
+
+	buf = append(buf, "CTENFDAM"...)
+	buf = append(buf, 0x00, 0x00)
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(cipherText)))
+	return append(buf, cipherText...)
+}
+
+// encryptTestMetadata encodes mt:payload the same way real NCM files store it.
+func encryptTestMetadata(t *testing.T, mt, payload string) []byte {
+	t.Helper()
+
+	block, err := aes.NewCipher(aesModifyKey)
+	require.NoError(t, err)
+
+	plain := []byte(mt + ":" + payload)
+	pad := aes.BlockSize - len(plain)%aes.BlockSize
+	plain = append(plain, bytes.Repeat([]byte{byte(pad)}, pad)...)
+
+	cipherText := make([]byte, len(plain))
+
+	for i := 0; i < len(plain); i += aes.BlockSize {
+		block.Encrypt(cipherText[i:i+aes.BlockSize], plain[i:i+aes.BlockSize])
+	}
+
+	meta := []byte("163 key(Don't modify):" + base64.StdEncoding.EncodeToString(cipherText))
+	for i := range meta {
+		meta[i] ^= 0x63
+	}
+
+	var buf []byte
+
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(meta)))
+	return append(buf, meta...)
 }

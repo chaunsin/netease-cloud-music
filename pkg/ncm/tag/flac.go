@@ -111,6 +111,8 @@ func (f *Flac) SetLyrics(lyrics string) error {
 }
 
 func (f *Flac) Save() error {
+	defer func() { _ = f.Close() }()
+
 	block := f.comment.Marshal()
 	f.setVorbisCommentMeta(&block)
 
@@ -121,7 +123,7 @@ func (f *Flac) Save() error {
 
 	tmpName := f.filename + "-tmp"
 
-	temp, err := os.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_TRUNC, stat.Mode())
+	temp, err := os.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_EXCL, stat.Mode())
 	if err != nil {
 		return err
 	}
@@ -133,7 +135,7 @@ func (f *Flac) Save() error {
 		return fmt.Errorf("WriteTo: %w", err)
 	}
 
-	// 显示关闭临时文件, 避免 Windows 上无法重命名.
+	// 显式关闭临时文件, 避免 Windows 上无法重命名.
 	if err := temp.Close(); err != nil {
 		_ = os.Remove(tmpName)
 		return err
@@ -157,6 +159,7 @@ func (f *Flac) Close() error {
 	if f.file == nil {
 		return nil
 	}
+
 	if err := f.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 		return err
 	}

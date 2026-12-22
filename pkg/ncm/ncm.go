@@ -67,6 +67,7 @@ func decodeKey(rs io.ReadSeeker) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	if keyLen > maxKeyLen {
 		return nil, fmt.Errorf("invalid ncm key length: %d", keyLen)
 	}
@@ -128,6 +129,7 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 	if err != nil {
 		return nil, fmt.Errorf("readUint32.metaBuf: %w", err)
 	}
+
 	if metaLen > maxMetaLen {
 		return nil, fmt.Errorf("invalid ncm metadata length: %d", metaLen)
 	}
@@ -212,6 +214,7 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 	if err != nil {
 		return nil, fmt.Errorf("base64.Decode: %w", err)
 	}
+
 	modifyData = modifyData[:n]
 	// fmt.Println("modifyData length:", len(modifyData))
 
@@ -231,6 +234,7 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 		if err := json.Unmarshal(after, &meta.music); err != nil {
 			return nil, fmt.Errorf("json.Unmarshal.music: %w", err)
 		}
+
 		if !hasMusicMetadata(meta.music) {
 			return nil, errors.New("empty ncm metadata")
 		}
@@ -238,6 +242,7 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 		if err := json.Unmarshal(after, &meta.dj); err != nil {
 			return nil, fmt.Errorf("json.Unmarshal.dj: %w", err)
 		}
+
 		if !hasDJMetadata(meta.dj) {
 			return nil, errors.New("empty ncm metadata")
 		}
@@ -301,6 +306,10 @@ func decodeCover(rs io.ReadSeeker) ([]byte, int64, error) {
 		return nil, 0, nil
 	}
 
+	if imgLen < 8 {
+		return nil, 0, fmt.Errorf("invalid ncm cover length: %d", imgLen)
+	}
+
 	// detect a cover image type
 	imgType := make([]byte, 8)
 	if _, err = io.ReadFull(rs, imgType); err != nil {
@@ -338,8 +347,8 @@ func DecodeCover(rs io.ReadSeeker, w io.Writer) error {
 	}
 
 	// copy image data to w
-	if _, err := io.Copy(w, io.LimitReader(rs, imgLen)); err != nil {
-		return fmt.Errorf("io.Copy: %w", err)
+	if _, err := io.CopyN(w, rs, imgLen); err != nil {
+		return fmt.Errorf("io.CopyN: %w", err)
 	}
 	return nil
 }
@@ -433,6 +442,7 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 		if err != nil {
 			return nil, fmt.Errorf("readUint32.metaBuf: %w", err)
 		}
+
 		if metaLen > maxMetaLen {
 			return nil, fmt.Errorf("invalid ncm metadata length: %d", metaLen)
 		}
@@ -520,6 +530,7 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 			if err != nil {
 				return nil, err
 			}
+
 			modifyData = modifyData[:n]
 
 			meta, err := decryptAes128Ecb(aesModifyKey, fixBlockSize(modifyData))
@@ -538,6 +549,7 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 				if err := json.Unmarshal(after, &md.music); err != nil {
 					return nil, fmt.Errorf("json.Unmarshal.music: %w", err)
 				}
+
 				if !hasMusicMetadata(md.music) {
 					return nil, errors.New("empty ncm metadata")
 				}
@@ -545,6 +557,7 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 				if err := json.Unmarshal(after, &md.dj); err != nil {
 					return nil, fmt.Errorf("json.Unmarshal.dj: %w", err)
 				}
+
 				if !hasDJMetadata(md.dj) {
 					return nil, errors.New("empty ncm metadata")
 				}
@@ -574,13 +587,21 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 			return nil, fmt.Errorf("readUint32.imgBuf: %w", err)
 		}
 
-		// skip the image data to the music data offset
-		offset, err = rs.Seek(int64(imgLen), io.SeekCurrent)
-		if err != nil {
-			return nil, err
-		}
+		// Seek can succeed beyond EOF. Check the last cover byte before accepting the audio offset.
+		ncm.musicOffset = offset + 4 + int64(imgLen)
+		if imgLen > 0 {
+			if imgLen < 8 {
+				return nil, fmt.Errorf("invalid ncm cover length: %d", imgLen)
+			}
 
-		ncm.musicOffset = offset
+			if _, seekErr := rs.Seek(ncm.musicOffset-1, io.SeekStart); seekErr != nil {
+				return nil, seekErr
+			}
+
+			if _, readErr := io.ReadFull(rs, imgBuf[:1]); readErr != nil {
+				return nil, fmt.Errorf("read cover: %w", readErr)
+			}
+		}
 	}
 	return &ncm, nil
 }
@@ -647,7 +668,7 @@ func (n *NCM) DecodeCover(w io.Writer) error {
 	}
 
 	// copy image data to w
-	if _, err := io.Copy(w, io.LimitReader(n.rs, int64(imgLen))); err != nil {
+	if _, err := io.CopyN(w, n.rs, int64(imgLen)); err != nil {
 		return err
 	}
 	return nil

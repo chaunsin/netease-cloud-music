@@ -73,6 +73,7 @@ func NewFromNCM(n *ncm.NCM, filename string) error {
 		if dj == nil {
 			return errors.New("ncm metadata dj is nil")
 		}
+
 		data = &dj.MainMusic
 	default:
 		return fmt.Errorf("cover type %s is not supportted", mata.GetType())
@@ -83,20 +84,16 @@ func NewFromNCM(n *ncm.NCM, filename string) error {
 		return err
 	}
 
-	closeOnError := func() {
-		if closer, ok := tagger.(io.Closer); ok {
-			_ = closer.Close()
-		}
+	if closer, ok := tagger.(io.Closer); ok {
+		defer func() { _ = closer.Close() }()
 	}
 
 	img := new(bytes.Buffer)
 	if err := n.DecodeCover(img); err != nil {
-		closeOnError()
 		return fmt.Errorf("DecodeCover: %w", err)
 	}
 
 	if err := SetMetadata(tagger, img.Bytes(), data); err != nil {
-		closeOnError()
 		return fmt.Errorf("SetMetadata: %w", err)
 	}
 	return nil

@@ -4,7 +4,9 @@
 package tag
 
 import (
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/bogem/id3v2/v2"
 )
@@ -102,12 +104,19 @@ func (m *Mp3) SetLyrics(lyrics string) error {
 
 func (m *Mp3) Save() error {
 	if err := m.tag.Save(); err != nil {
-		_ = m.tag.Close()
-		return fmt.Errorf("vesion:%v id3v2.Save: %w", m.tag.Version(), err)
+		_ = m.Close()
+		return fmt.Errorf("version:%v id3v2.Save: %w", m.tag.Version(), err)
 	}
-	return m.tag.Close()
+	return m.Close()
 }
 
 func (m *Mp3) Close() error {
-	return m.tag.Close()
+	if m.tag == nil {
+		return nil
+	}
+
+	if err := m.tag.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		return err
+	}
+	return nil
 }
