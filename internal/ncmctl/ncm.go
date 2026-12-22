@@ -226,30 +226,15 @@ func (c *NCM) decode(filename string) error {
 		}
 	}()
 
-	var (
-		meta   = _ncm.Metadata()
-		format string
-	)
-	switch meta.GetType() {
-	case ncm.MetadataTypeMusic:
-		format = meta.GetMusic().Format
-	case ncm.MetadataTypeDJ:
-		format = meta.GetDJ().MainMusic.Format
-	}
+	meta := _ncm.Metadata()
 
 	var (
 		_filename = filepath.Base(filename)
 		ext       = filepath.Ext(_filename)
 		name      = utils.Filename(strings.TrimSuffix(_filename, ext), "_")
-		extend    = strings.ToLower(format)
+		// 元数据中的 format 来自文件内容, 输出扩展名与标签写入统一使用 AudioFormat 的结果.
+		extend = meta.AudioFormat()
 	)
-
-	// 元数据中的 format 来自文件内容, 不合法时回退到源文件扩展名.
-	if !validOutputExtension(extend) {
-		extend = strings.TrimPrefix(ext, ".")
-	}
-
-	dest := filepath.Join(c.opts.Output, name+"."+extend)
 
 	if mkdirErr := utils.MkdirIfNotExist(c.opts.Output, 0o755); mkdirErr != nil {
 		return fmt.Errorf("MkdirIfNotExist: %w", mkdirErr)
@@ -259,34 +244,39 @@ func (c *NCM) decode(filename string) error {
 	if err != nil {
 		return fmt.Errorf("CreateTemp: %w", err)
 	}
-	defer tmp.Close()
+	tmpName := tmp.Name()
 
-	c.l.Debugf("tempdir: %s", tmp.Name())
+	c.l.Debugf("tempdir: %s", tmpName)
 
 	if err := _ncm.DecodeMusic(tmp); err != nil {
-		_ = os.Remove(tmp.Name())
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("DecodeMusic: %w", err)
+	}
+
+	// 显示关闭文件, 避免 Windows 上标签写入与重命名时文件被占用.
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("close temp file: %w", err)
 	}
 
 	// 设置歌曲tag相关信息
 	if !c.opts.Tag {
-		if err := tag.NewFromNCM(_ncm.NCM, tmp.Name()); err != nil {
-			_ = os.Remove(tmp.Name())
+		if err := tag.NewFromNCM(_ncm.NCM, tmpName); err != nil {
+			_ = os.Remove(tmpName)
 			return fmt.Errorf("NewFromNCM: %w", err)
 		}
 	}
 
-	for i := 1; utils.FileExists(dest); i++ {
-		dest = filepath.Join(c.opts.Output, fmt.Sprintf("%s(%d).%s", name, i, extend))
-	}
-	// 显示关闭文件避免Windows系统无法重命名错误:The process cannot access the file because it is being used by another process
-	if err := tmp.Close(); err != nil {
-		c.l.Errorf("close %s file err: %s", tmp.Name(), err)
-		_ = os.Remove(tmp.Name())
+	dest, err := reserveOutputPath(c.opts.Output, name, extend)
+	if err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("reserve output: %w", err)
 	}
 
-	if err := os.Rename(tmp.Name(), dest); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := os.Rename(tmpName, dest); err != nil {
+		_ = os.Remove(tmpName)
+		_ = os.Remove(dest)
 		return fmt.Errorf("rename: %w", err)
 	}
 

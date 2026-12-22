@@ -6,6 +6,7 @@ package ncm
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type Artist struct {
@@ -115,4 +116,45 @@ func (m *Metadata) GetMusic() *MetadataMusic {
 
 func (m *Metadata) GetDJ() *MetadataDJ {
 	return m.dj
+}
+
+func hasMusicMetadata(m *MetadataMusic) bool {
+	return m != nil && (m.Id != 0 || m.Name != "")
+}
+
+func hasDJMetadata(d *MetadataDJ) bool {
+	return d != nil && (d.ProgramID != 0 || d.ProgramName != "")
+}
+
+// AudioFormat 返回元数据中声明的音频格式, 缺失或不合法时回退为 mp3.
+func (m *Metadata) AudioFormat() string {
+	if m == nil {
+		return "mp3"
+	}
+
+	var format string
+
+	switch m.mt {
+	case MetadataTypeMusic:
+		if m.music != nil {
+			format = m.music.Format
+		}
+	case MetadataTypeDJ:
+		if m.dj != nil {
+			format = m.dj.MainMusic.Format
+		}
+	}
+
+	format = strings.ToLower(strings.TrimSpace(format))
+	if len(format) == 0 || len(format) > 8 {
+		return "mp3"
+	}
+
+	for i := range len(format) {
+		c := format[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return "mp3"
+		}
+	}
+	return format
 }

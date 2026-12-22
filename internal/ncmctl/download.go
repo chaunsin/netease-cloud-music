@@ -636,18 +636,22 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	//
 	// }
 
-	// 避免文件重名
-	for i := 1; utils.FileExists(dest); i++ {
-		dest = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s(%d).%s", music.ArtistString(), music.NameString(), i, ext))
-	}
 	// 显示关闭文件避免Windows系统无法重命名错误: The process cannot access the file because it is being used by another process
 	if err := file.Close(); err != nil {
 		c.l.Errorf("close %s file err: %s", file.Name(), err)
 		_ = os.Remove(file.Name())
+		return fmt.Errorf("close temp file: %w", err)
+	}
+
+	dest, err = reserveOutputPath(c.opts.Output, fmt.Sprintf("%s - %s", music.ArtistString(), music.NameString()), ext)
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return fmt.Errorf("reserve output: %w", err)
 	}
 
 	if err := os.Rename(file.Name(), dest); err != nil {
 		_ = os.Remove(file.Name())
+		_ = os.Remove(dest)
 		return fmt.Errorf("rename: %w", err)
 	}
 

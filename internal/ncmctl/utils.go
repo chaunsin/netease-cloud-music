@@ -6,8 +6,10 @@ package ncmctl
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -78,6 +80,31 @@ var (
 // validOutputExtension reports whether ext is safe to append to an output file name.
 func validOutputExtension(ext string) bool {
 	return outputExtensionPattern.MatchString(ext)
+}
+
+// reserveOutputPath 原子地占用 dir 下一个尚不存在的输出文件名, 避免并发任务写入同名文件.
+// 返回的路径会创建空占位文件, 调用方负责重命名覆盖或失败时删除.
+func reserveOutputPath(dir, base, ext string) (string, error) {
+	for i := 0; ; i++ {
+		fileName := base
+		if i > 0 {
+			fileName = fmt.Sprintf("%s(%d)", base, i)
+		}
+
+		dest := filepath.Join(dir, fileName+"."+ext)
+
+		file, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			if closeErr := file.Close(); closeErr != nil {
+				_ = os.Remove(dest)
+				return "", fmt.Errorf("close reserved file %q: %w", dest, closeErr)
+			}
+			return dest, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return "", fmt.Errorf("reserve %q: %w", dest, err)
+		}
+	}
 }
 
 func Parse(source string) (string, int64, error) {

@@ -107,3 +107,7 @@ func (m *Mp3) Save() error {
 	}
 	return m.tag.Close()
 }
+
+func (m *Mp3) Close() error {
+	return m.tag.Close()
+}
