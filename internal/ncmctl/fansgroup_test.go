@@ -274,6 +274,10 @@ func TestFetchAudioSampleInvalidLimit(t *testing.T) {
 func TestFansGroupValidate(t *testing.T) {
 	c := NewFansGroup(&Root{}, nil)
 
+	// 未指定 --group-id 时合法: 执行阶段自动列出当前账号已加入的乐迷团
+	assert.Empty(t, c.opts.GroupID)
+	require.NoError(t, c.validate())
+
 	// --group-id 必须为非空纯数字 (AC-006)
 	c.opts.GroupID = []string{"abc"}
 	require.ErrorContains(t, c.validate(), "numeric")
@@ -328,6 +332,16 @@ func TestFansGroupValidate(t *testing.T) {
 	require.NoError(t, c.validate())
 }
 
+func TestFansGroupResolveGroupIDsExplicit(t *testing.T) {
+	c := NewFansGroup(&Root{}, nil)
+	c.opts.GroupID = []string{"123", "456"}
+
+	// 显式 group-id 时直接使用, 不调用自动发现接口 (e=nil 不会被访问)
+	ids, err := c.resolveGroupIDs(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"123", "456"}, ids)
+}
+
 func TestTaskSelectionFansGroup(t *testing.T) {
 	c := NewTask(&Root{}, nil)
 
@@ -365,6 +379,10 @@ func TestTaskValidateFansGroup(t *testing.T) {
 
 	// 全部合法
 	c.opts.GroupID = []string{"1872529203038486609"}
+	require.NoError(t, c.validate())
+
+	// 未指定 --fansgroup.group-id 时合法: 每次任务执行时自动列出已加入的乐迷团
+	c.opts.GroupID = nil
 	require.NoError(t, c.validate())
 }
 

@@ -78,3 +78,52 @@ func TestFansGroupFeedRecommendPics(t *testing.T) {
 	assert.Equal(t, int64(109951173881493115), pic.PicInfo.PcRectangleId)
 	assert.Equal(t, int64(109951173872813735), pic.PicInfo.OriginJpgId)
 }
+
+// TestFansGroupMemberDetailRemainingUpgradeDecimal 校验 remainingUpgrade 为小数时仍可解析.
+// 线上已加入乐迷团会返回 4779.4000 这类数值, 原 int64 字段会导致整个成员详情解析失败.
+func TestFansGroupMemberDetailRemainingUpgradeDecimal(t *testing.T) {
+	var resp FansGroupUserGroupDetailGetResp
+
+	err := json.Unmarshal([]byte(`{
+		"code": 200,
+		"data": {"fansGroupMemberDetail": {"remainingUpgrade": 4779.4000, "joined": true}}
+	}`), &resp)
+	require.NoError(t, err)
+	assert.InDelta(t, 4779.4, resp.Data.FansGroupMemberDetail.RemainingUpgrade, 1e-9)
+	assert.True(t, resp.Data.FansGroupMemberDetail.Joined)
+}
+
+// TestFansGroupUserGroupsGetResp 校验已加入乐迷团列表的字段解析.
+func TestFansGroupUserGroupsGetResp(t *testing.T) {
+	var resp FansGroupUserGroupsGetResp
+
+	err := json.Unmarshal([]byte(`{
+		"code": 200,
+		"message": null,
+		"data": {"groups": [{
+			"fansGroupId": "1567123399255883867",
+			"fansGroupName": "東雪蓮的乐迷团",
+			"artistName": "東雪蓮",
+			"userStatus": "PRIORITY",
+			"userActive": true,
+			"userIntegral": "1922.0600",
+			"memberNo": 627,
+			"userLevel": {"level": "5", "segment": "LV.5", "levelIntegral": 6000}
+		}]},
+		"error": false
+	}`), &resp)
+	require.NoError(t, err)
+	require.Len(t, resp.Data.Groups, 1)
+
+	g := resp.Data.Groups[0]
+	assert.Equal(t, "1567123399255883867", g.FansGroupId)
+	assert.Equal(t, "東雪蓮的乐迷团", g.FansGroupName)
+	assert.Equal(t, "東雪蓮", g.ArtistName)
+	assert.Equal(t, "PRIORITY", g.UserStatus)
+	assert.True(t, g.UserActive)
+	assert.Equal(t, "1922.0600", g.UserIntegral)
+	assert.Equal(t, int64(627), g.MemberNo)
+	assert.Equal(t, "5", g.UserLevel.Level)
+	assert.Equal(t, "LV.5", g.UserLevel.Segment)
+	assert.Equal(t, int64(6000), g.UserLevel.LevelIntegral)
+}

@@ -6,6 +6,7 @@
 //   - /api/fans/group/mission/all (获取乐迷团任务列表)
 //   - /api/social/fansgroup/bff/detail/get (获取乐迷团详情含boardId)
 //   - /api/social/fansgroup/bff/user/group/detail/get (获取用户所处乐迷团详情)
+//   - /api/social/fansgroup/bff/user/groups/get (获取用户已加入的乐迷团列表)
 //   - /api/fans/group/feed/recommend/get (获取乐迷团推荐Feed)
 //   - /api/fans/group/mission/forward/progress (分享进度上报)
 //   - /api/resource/like (点赞资源)
@@ -748,6 +749,63 @@ func (a *Api) ResourceLike(ctx context.Context, req *ResourceLikeReq) (*Resource
 	return &reply, nil
 }
 
+// FansGroupUserGroupsGetReq 获取当前登录用户已加入的乐迷团列表请求.
+type FansGroupUserGroupsGetReq struct {
+	types.EApiReqCommon
+}
+
+// FansGroupUserGroupsGetRespDataGroups 当前登录用户已加入的乐迷团.
+type FansGroupUserGroupsGetRespDataGroups struct {
+	FansGroupId       string `json:"fansGroupId"`
+	FansGroupName     string `json:"fansGroupName"`
+	FansGroupPureName string `json:"fansGroupPureName"`
+	ArtistName        string `json:"artistName"`
+	HeadId            int64  `json:"headId"`
+	HeadIdType        string `json:"headIdType"`
+	UserStatus        string `json:"userStatus"`   // eg: PRIORITY
+	UserActive        bool   `json:"userActive"`   // 是否活跃
+	UserIntegral      string `json:"userIntegral"` // 当前亲密值 eg: 1922.0600
+	MemberNo          int64  `json:"memberNo"`     // 成员编号
+	UserLevel         struct {
+		Level         string `json:"level"`
+		Segment       string `json:"segment"`
+		LevelIntegral int64  `json:"levelIntegral"`
+	} `json:"userLevel"`
+}
+
+// FansGroupUserGroupsGetResp 获取当前登录用户已加入的乐迷团列表响应.
+type FansGroupUserGroupsGetResp struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Error   bool   `json:"error"`
+	Data    struct {
+		Groups []FansGroupUserGroupsGetRespDataGroups `json:"groups"`
+	} `json:"data"`
+}
+
+// FansGroupUserGroupsGet 获取当前登录用户已加入的乐迷团列表.
+// 该接口路径为 /api/... 而非 /eapi/..., EAPI 摘要必须使用实际请求路径.
+func (a *Api) FansGroupUserGroupsGet(ctx context.Context, req *FansGroupUserGroupsGetReq) (*FansGroupUserGroupsGetResp, error) {
+	// 该接口不返回加密响应, 未显式指定 e_r 时默认按明文处理
+	if req != nil && req.ER == nil {
+		req.SetResponseEncrypted(false)
+	}
+
+	var (
+		url   = "https://music.163.com/api/social/fansgroup/bff/user/groups/get"
+		reply FansGroupUserGroupsGetResp
+		opts  = api.NewOptions("eapi.FansGroupUserGroupsGet").SetEAPI()
+	)
+
+	resp, err := a.client.Request(ctx, url, req, &reply, opts)
+	if err != nil {
+		return nil, fmt.Errorf("request: %w", err)
+	}
+
+	_ = resp
+	return &reply, nil
+}
+
 // FansGroupUserGroupDetailGetReq 获取用户在乐迷团的详情请求.
 type FansGroupUserGroupDetailGetReq struct {
 	types.EApiReqCommon
@@ -767,7 +825,7 @@ type FansGroupUserGroupDetailGetRespDataFansGroupMemberDetail struct {
 	UserPriority     bool      `json:"userPriority"`
 	Follow           bool      `json:"follow"`
 	FansGroupId      string    `json:"fansGroupId"`
-	RemainingUpgrade int64     `json:"remainingUpgrade"`
+	RemainingUpgrade float64   `json:"remainingUpgrade"` // 服务端会返回小数 eg: 4779.4000
 	Identify         int64     `json:"identify"`
 	VipRights        VipRights `json:"vipRights"`
 	Integral         string    `json:"integral"` // 当前已获得的亲密值

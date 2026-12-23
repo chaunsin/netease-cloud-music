@@ -112,7 +112,7 @@ ncmctl task --runAll
 
 `task` is a long-running service. With no selector and without `--runAll`, it exits with an error. Explicit selectors register only those jobs; `--runAll` registers all five jobs. The fans-group schedule defaults to 10:30 in the selected time zone. Press Ctrl+C or send SIGTERM to stop the service.
 
-Use `ncmctl fansgroup status` for a read-only view. Running `ncmctl fansgroup` executes outstanding missions for the default group, including actions that change the account; read `references/commands.md` before automating it.
+Use `ncmctl fansgroup status` for a read-only view. Running `ncmctl fansgroup` executes outstanding missions for all joined groups, including actions that change the account; read `references/commands.md` before automating it.
 
 ### Download a playlist
 

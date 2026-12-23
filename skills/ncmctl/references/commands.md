@@ -95,7 +95,7 @@ ncmctl task --scrobble \
 | `--share.draw` | true | Draw server-reported rewards after publishing |
 | `--share.delete` | false | Delete only the new note after lottery; may affect full attendance |
 | `--fansgroup.cron` | `30 10 * * *` | Fans-group schedule |
-| `--fansgroup.group-id` | `1872529203038486609` | Numeric group IDs; comma-separated or repeated |
+| `--fansgroup.group-id` | empty (joined groups) | Numeric group IDs; comma-separated or repeated; empty auto-lists groups the account has joined |
 | `--fansgroup.title` / `--fansgroup.message` | empty | Fans-group note text overrides; a custom message needs at least 10 Unicode characters |
 | `--fansgroup.image` | empty | Fixed local image; empty uses the fans-group avatar |
 | `--fansgroup.delete` | false | Delete notes published by that run after its mission loop |
@@ -123,10 +123,10 @@ ncmctl share draw --count 1
 Inspect or run daily fans-group missions. Login is required. The execution mode reports play logs and share progress, likes fan notes, publishes public image-text notes, and uses heart/unheart actions for the daily speed-up mission. These actions can trigger account risk controls; published notes are kept by default.
 
 ```bash
-# Read-only status for the default group
+# Auto-list joined groups and show their status (read-only)
 ncmctl fansgroup status
 
-# Run outstanding missions for the default group
+# Auto-list joined groups and run outstanding missions
 ncmctl fansgroup
 
 # Process multiple groups serially
@@ -142,13 +142,13 @@ ncmctl fansgroup -g 1872529203038486609 \
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-g, --group-id` | `1872529203038486609` | Numeric fans-group IDs; comma-separated or repeated |
+| `-g, --group-id` | empty (joined groups) | Numeric fans-group IDs; comma-separated or repeated; empty auto-lists groups the account has joined |
 | `-t, --title` | empty (generated title) | Public-note title override; whitespace-only values are rejected |
 | `-m, --message` | empty (randomized built-in text) | Public-note message override; after trimming, it must contain at least 10 Unicode characters |
 | `-i, --image` | empty (fans-group avatar) | Non-empty local regular file used for the public note; symlinks are rejected |
 | `-d, --delete` | false | Delete only notes successfully published by this run, after the mission loop |
 
-`status` still requires an authenticated session. It accepts `--group-id` but rejects all note-writing flags (`--title`, `--message`, `--image`, and `--delete`). The command does not join groups automatically; groups the account has not joined are skipped.
+`status` still requires an authenticated session. It accepts `--group-id` but rejects all note-writing flags (`--title`, `--message`, `--image`, and `--delete`). When `--group-id` is omitted, the command lists the account's joined groups automatically; specify `--group-id` to override. The command does not join groups automatically; groups the account has not joined are skipped.
 
 Groups and missions run serially with random waits between actions. The speed-up flow unhearts, hearts, then unhearts a selected song; if the final cleanup fails, the command reports that a heart may remain. `--delete` never targets an older note, and a deletion failure is reported without changing the mission result. Read failures and groups whose attempted missions all fail produce a non-zero exit after other groups have been processed. Completed and unknown tasks, unjoined groups, and like or speed-up tasks with no usable candidates are skipped according to server-reported progress.
 

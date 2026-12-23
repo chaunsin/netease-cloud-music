@@ -55,6 +55,7 @@ func TestEAPIRequestTypesEmbedCommon(t *testing.T) {
 		FansGroupMissionForwardProgressReq{},
 		ResourceLikeReq{},
 		FansGroupUserGroupDetailGetReq{},
+		FansGroupUserGroupsGetReq{},
 		QrcodeCreateKeyReq{},
 		QrcodeCheckReq{},
 		GetUserInfoReq{},
@@ -216,6 +217,14 @@ func TestFansGroupHonorsPlainResponseMode(t *testing.T) {
 	req.SetResponseEncrypted(false)
 
 	_, err := New(client).FansGroupDetailGet(context.Background(), req)
+	require.NoError(t, err)
+	assertJSONBoolField(t, transport.payload, "e_r", false)
+}
+
+func TestFansGroupUserGroupsGetDefaultsPlainResponse(t *testing.T) {
+	client, transport := newOfflineEAPIClient(t, []byte(`{"code":200,"data":{"groups":[]}}`))
+
+	_, err := New(client).FansGroupUserGroupsGet(context.Background(), &FansGroupUserGroupsGetReq{})
 	require.NoError(t, err)
 	assertJSONBoolField(t, transport.payload, "e_r", false)
 }

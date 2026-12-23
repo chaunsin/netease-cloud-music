@@ -123,7 +123,7 @@ func (c *Task) addFlags() {
 
 	c.cmd.PersistentFlags().BoolVar(&c.opts.FansGroup, "fansgroup", false, "schedule the fans group missions task (plays, hearts, likes and public notes; notes are kept by default)")
 	c.cmd.PersistentFlags().StringVar(&c.opts.FansGroupOptsCrontab, "fansgroup.cron", "30 10 * * *", "five-field cron schedule for the fans group task")
-	c.cmd.PersistentFlags().StringSliceVar(&c.opts.GroupID, "fansgroup.group-id", []string{defaultFansGroupID}, "fans group IDs (digits only); comma-separated or repeated")
+	c.cmd.PersistentFlags().StringSliceVar(&c.opts.GroupID, "fansgroup.group-id", nil, "fans group IDs (digits only); comma-separated or repeated; empty lists groups the account has joined")
 	c.cmd.PersistentFlags().StringVar(&c.opts.FansGroupOpts.Title, "fansgroup.title", "", "title override for fans group notes")
 	c.cmd.PersistentFlags().StringVar(&c.opts.FansGroupOpts.Message, "fansgroup.message", "", "message override for fans group notes; at least 10 Unicode characters")
 	c.cmd.PersistentFlags().StringVar(&c.opts.FansGroupOpts.Image, "fansgroup.image", "", "fixed image file for fans group notes")
