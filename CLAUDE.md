@@ -44,6 +44,7 @@ make help
 - PR、分支推送和手动触发执行测试与 lint。
 - 推送 `v*` 标签时，测试与 lint 通过后执行 GoReleaser 和 Docker 镜像发布。
 - Docker 镜像工作流由 `ci.yml` 调用，避免 PR 直接触发镜像登录。
+- Issue 提交规范见 `.github/ISSUE_GUIDELINES.md`，Issue 内容校验由 `.github/workflows/issue-validator.yml` 负责。
 
 ### 测试安全边界
 
@@ -61,6 +62,7 @@ make help
 - `pkg/cookie/`、`pkg/database/`、`pkg/log/`、`config/`：配置与运行数据持久化。
 - `pkg/ncm/`：NCM 解析、解密和音频标签。
 - `.golangci-version`、`.golangci.yaml`、`Makefile`、`.github/workflows/lint.yml`：锁定版本与规则的 lint 工具链入口。
+- `.github/ISSUE_TEMPLATE/`、`.github/ISSUE_GUIDELINES.md`、`.github/workflows/issue-validator.yml`：Issue 表单、提单规范与内容校验入口。
 - `.claude/skills/ncmctl-dev/`：按任务加载的开发流程与专题约束。
 - `skills/ncmctl/`：面向最终用户的安装和使用说明，不承载仓库开发约定。
 - `testdata`：测试调试相关内容，**AI禁止读取此目录文件，除非用户明确允许才能访问。**

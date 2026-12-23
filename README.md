@@ -71,7 +71,7 @@
 
 | 依赖 | 版本要求 | 必需 |
 | -------- | -------- | --- |
-| Golang | = 1.25.0 | 是 |
+| Golang | >= 1.26.10 | 是 |
 | Makefile | - | 可选 |
 | golangci-lint | 见 `.golangci-version`（推荐 `make lint-install` 安装） | 开发可选 |
 | Git | - | 可选 |

@@ -1,0 +1,80 @@
+# Copyright (c) 2024-2026 chaunsin
+# SPDX-License-Identifier: MIT
+
+name: "❓ Question & Support / 求助与疑问"
+description: "Ask a question about ncmctl CLI, Go SDK usage, configuration, or deployment / 询问 ncmctl 用法、Go SDK 集成、配置或 Docker/青龙部署疑难"
+title: "[Question]: "
+labels: ["question"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Need help or have questions? / 遇到使用疑问或需要帮助？
+
+        > [!NOTE]
+        > Before opening an issue, please check [README.md](https://github.com/chaunsin/netease-cloud-music/blob/master/README.md), [Usage Guide (docs/usage.md)](https://github.com/chaunsin/netease-cloud-music/blob/master/docs/usage.md), especially its common questions section, and [QingLong Guide (docs/qinglong.md)](https://github.com/chaunsin/netease-cloud-music/blob/master/docs/qinglong.md).
+        > For open-ended discussions or general Q&A, you can also join **[GitHub Discussions](https://github.com/chaunsin/netease-cloud-music/discussions)**.
+        > SMS login, phone+password login, and the 300-song scrobble task are subject to NetEase Cloud Music risk control. Account bans or upstream risk-control rejections are not project defects.
+        >
+        > 提交前建议先查阅 [README.md](https://github.com/chaunsin/netease-cloud-music/blob/master/README.md)、[使用指南 (docs/usage.md)](https://github.com/chaunsin/netease-cloud-music/blob/master/docs/usage.md)，尤其是其中的常见问题，以及 [青龙安装指南 (docs/qinglong.md)](https://github.com/chaunsin/netease-cloud-music/blob/master/docs/qinglong.md)。开放式讨论或一般使用咨询也欢迎前往 **[GitHub Discussions](https://github.com/chaunsin/netease-cloud-music/discussions)** 交流。
+        > 短信登录、手机号密码登录和每日刷歌 300 首受网易云官方风控限制，封号或官方接口拦截属于上游限制，不属于项目缺陷。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component / 涉及领域"
+      description: "Which area is your question about? / 您的疑问涉及哪个部分？"
+      options:
+        - "CLI (ncmctl)"
+        - "Go SDK / API (api/*, pkg/*)"
+        - "Docker / QingLong (容器与青龙面板)"
+        - "AI Skill / General (AI 技能 / 通用)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: question
+    attributes:
+      label: "Question Description / 问题与疑问描述"
+      description: "What are you trying to achieve and what is confusing? / 您希望达成什么目标，目前遇到了什么困惑或障碍？"
+      placeholder: "e.g., How do I configure CookieCloud login in Docker / QingLong, or initialize `api.Client` with a custom cookie file path in Go?"
+    validations:
+      required: true
+
+  - type: textarea
+    id: code-config
+    attributes:
+      label: "Related Command, Code, or Configuration / 相关命令、代码或配置"
+      description: "Provide relevant CLI flags, YAML config snippets, or Go code (redact all credentials/cookies) / 提供脱敏后的 CLI 参数、YAML 配置片段或 Go 代码"
+    validations:
+      required: false
+
+  - type: input
+    id: version-runtime
+    attributes:
+      label: "Version & Runtime / 版本与运行方式"
+      description: "Include ncmctl --version, SDK commit, Docker image tag, QingLong setup, or OS information when relevant / 视情况提供 ncmctl --version、SDK 提交版本、Docker 镜像标签、青龙配置或操作系统信息"
+      placeholder: "e.g. ncmctl v0.4.0, Docker image ghcr.io/chaunsin/ncmctl:v0.4.0, QingLong, Linux amd64"
+    validations:
+      required: false
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: "What Have You Tried? / 已尝试过的方案或查阅过的文档"
+      description: "What documentation, `--help` output, or troubleshooting steps have you already checked? / 您已查阅过哪些文档或尝试过哪些排查手段？"
+      placeholder: "e.g., Checked docs/usage.md and ran `ncmctl task --help`, tried setting --home, but..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Checklist / 确认事项"
+      description: "Please check the following items before submitting / 提交前请确认以下各项"
+      options:
+        - label: "I have searched the documentation and existing discussions/issues. / 我已检索过项目文档及已有的讨论与 Issue。"
+          required: true
+        - label: "I have removed all sensitive information (cookies, tokens, account credentials, XEAPI keys, QingLong login variables, and internal addresses). / 我已脱敏所有敏感信息（Cookie、Token、账号凭证、XEAPI 密钥、青龙登录变量和内部地址等）。"
+          required: true

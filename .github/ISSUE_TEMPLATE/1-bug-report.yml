@@ -1,0 +1,169 @@
+# Copyright (c) 2024-2026 chaunsin
+# SPDX-License-Identifier: MIT
+
+name: "🐛 Bug Report / 错误报告"
+description: "Report a reproducible bug, API error, crash, or performance anomaly in CLI, SDK, or deployment / 报告 CLI、SDK、接口调用、部署或性能相关的可复现异常"
+title: "[Bug]: "
+labels: ["bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Thank you for reporting a problem! / 感谢您的反馈！
+        Please fill out this form as completely as possible. You may submit in English or Chinese.
+        请尽可能详细完整地填写表单。欢迎使用中文或英文提交。
+
+        > [!IMPORTANT]
+        > **Known Risk-Control Limitations / 已知风控限制说明**
+        > SMS login, phone+password login, and the 300-song scrobble task are subject to strict upstream NetEase Cloud Music anti-abuse/risk control (see [README.md](https://github.com/chaunsin/netease-cloud-music/blob/master/README.md)). Account bans or upstream risk-control rejections are outside what this project can fix.
+        > 短信登录、手机号密码登录与每日刷歌 300 首受网易云官方风控限制（详见 [README.md](https://github.com/chaunsin/netease-cloud-music/blob/master/README.md)），此类官方风控拦截或封号问题无法通过本项目规避。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component / 涉及领域"
+      description: "Which component or feature area is affected? / 出现问题的组件或功能模块是？"
+      options:
+        - "CLI - Login & Account (login, logout, Cookie / CookieCloud)"
+        - "CLI - Daily Tasks (task, sign, yunbei, share, fansgroup, partner, scrobble)"
+        - "CLI - Media & Cloud (download, cloud, ncm)"
+        - "CLI - Debug & Proxy (proxy, crypto, curl, update)"
+        - "Go SDK / API (api/*, api/weapi, api/eapi, api/xeapi, pkg/*)"
+        - "Docker / QingLong (Docker image, docker-compose, 青龙面板)"
+        - "AI Skill / Repository tooling (skills/ncmctl, .claude/skills, repository docs)"
+        - "Other / Cross-cutting (其他 / 跨模块 / 性能与内存异常)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Bug Description / 错误描述"
+      description: "A clear and concise description of the bug, unexpected behavior, or performance/memory issue / 请清晰简要地描述遇到的问题、报错现象或性能/内存异常"
+      placeholder: "e.g., Running `ncmctl download --level lossless <song-id>` returns Code 301 or fails to write audio tags even with a valid VIP cookie..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to Reproduce / 重现步骤"
+      description: "Step-by-step instructions to reproduce the issue / 详细复现步骤"
+      placeholder: |
+        1. Login via `ncmctl login qrcode` (or configure Cookie / CookieCloud)
+        2. Run `ncmctl <subcommand> ...` (or call `weapi.New(cli).<Method>(...)` in Go SDK)
+        3. See error or unexpected behavior ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: "Expected vs Actual Behavior / 预期与实际结果"
+      description: "What did you expect to happen, and what happened instead? / 预期结果是什么，实际发生了什么？"
+      placeholder: "Expected: Command completes and outputs expected result. Actual: Returns API code 301 / HTTP 403 / panic..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Minimal Reproduction / 最小复现命令或代码"
+      description: "Provide a sanitized CLI command, config snippet, or minimal Go SDK snippet. SDK examples should use a temporary cookie path / 提供脱敏后的最小 CLI 命令、配置片段或 Go SDK 复现代码。SDK 示例请使用可删除的临时 Cookie 路径"
+      placeholder: |
+        # For CLI:
+        ncmctl --debug download --level lossless 2161154646
+
+        // Or for Go SDK:
+        package main
+
+        import (
+            "context"
+            "log"
+            "os"
+            "path/filepath"
+
+            "github.com/chaunsin/netease-cloud-music/api"
+            "github.com/chaunsin/netease-cloud-music/api/weapi"
+            "github.com/chaunsin/netease-cloud-music/pkg/cookie"
+        )
+
+        func main() {
+            ctx := context.Background()
+            tmpDir, err := os.MkdirTemp("", "ncmctl-issue-*")
+            if err != nil {
+                log.Fatal(err)
+            }
+            defer os.RemoveAll(tmpDir)
+
+            cli, err := api.NewClient(&api.Config{
+                HomeDir: tmpDir,
+                Cookie: cookie.Config{
+                    Filepath: filepath.Join(tmpDir, "cookie.json"),
+                },
+            }, nil)
+            if err != nil {
+                log.Fatal(err)
+            }
+            defer func() {
+                if closeErr := cli.Close(ctx); closeErr != nil {
+                    log.Printf("close client: %v", closeErr)
+                }
+            }()
+
+            w := weapi.New(cli)
+            _ = w // Your minimal reproduction code here
+        }
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment Information / 环境信息"
+      description: "Please provide detailed environment information (for CLI, paste `ncmctl --version` output directly) / 请提供详细运行环境信息（CLI 可直接粘贴 `ncmctl --version` 输出）"
+      placeholder: |
+        - **`ncmctl --version` Output (or SDK version/commit)**:
+        - **Install / Runtime Method**: [Prebuilt Binary / go install / Source Build / Docker / QingLong Panel / Go SDK]
+        - **OS & Arch**: (e.g. Linux amd64, macOS arm64, Windows x64)
+        - **Go Version**: (e.g. `go version`, required for SDK or source builds)
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        > [!CAUTION]
+        > **⚠️ Security & Privacy Notice / 安全与隐私脱敏警告**
+        > 1. Everything posted or uploaded to GitHub Issues is **publicly visible**. `ncmctl --debug` may include API headers and bodies. `ncmctl proxy` normally redacts common secrets, while `--show-sensitive` disables that protection.
+        > 2. **DO NOT** paste or upload: `MUSIC_U`, `MUSIC_R_U`, `MUSIC_A`, `__csrf`, `__csrf_token`, `x-antiCheatToken`, full `Cookie` / `Set-Cookie` headers, phone numbers, passwords, verification codes, CookieCloud UUID/password/headers, `NCMCTL_QINGLONG_LOGIN_*` values, QingLong task logs, XEAPI session ID/key, `crypto decrypt --dynamic-key`, `~/.ncmctl/cookie.json`, `~/.ncmctl/xeapi.yaml`, `~/.ncmctl/anonymous_token`, a custom `header.yaml`, `ca.key` or the path passed to `--ca-key`, or unsanitized HAR captures.
+        > 3. **DO NOT** upload copyrighted audio files or `.ncm` files containing personal account metadata.
+        >
+        > 1. 所有发布或上传到 GitHub Issue 的内容均**全网公开可见**。`ncmctl --debug` 可能包含接口请求头与响应体。`ncmctl proxy` 默认会脱敏常见凭据，但 `--show-sensitive` 会关闭这层保护。
+        > 2. **切勿粘贴或上传**：`MUSIC_U`、`MUSIC_R_U`、`MUSIC_A`、`__csrf`、`__csrf_token`、`x-antiCheatToken`、完整 `Cookie`/`Set-Cookie`、手机号/密码/验证码、CookieCloud UUID/密码/请求头、`NCMCTL_QINGLONG_LOGIN_*` 环境变量、青龙任务日志、XEAPI session ID/key、`crypto decrypt --dynamic-key`、`~/.ncmctl/cookie.json`、`~/.ncmctl/xeapi.yaml`、`~/.ncmctl/anonymous_token`、自定义 `header.yaml`、代理 MITM 私钥（默认是 `ca.key`，也可能是 `--ca-key` 指定的其他路径）或未脱敏的 HAR 抓包文件！
+        > 3. **切勿上传**受版权保护的完整音频文件或包含个人账号信息的 `.ncm` 文件。
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Logs or Stack Trace / 错误日志或堆栈追踪"
+      description: "Paste relevant sanitized log outputs, API error codes, or stack traces if available / 粘贴脱敏后的运行日志、接口错误码或错误堆栈"
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Checklist / 确认事项"
+      description: "Please check the following items before submitting / 提交前请确认以下各项"
+      options:
+        - label: "I have searched existing issues and README/docs to confirm this is not a duplicate or known risk-control limitation. / 我已搜索过现有 Issue 并查阅文档，确认不是重复报告或已知风控限制。"
+          required: true
+        - label: "I have removed ALL sensitive data (cookies, tokens, account credentials, XEAPI keys, QingLong login variables, state files, and the proxy CA private key) from commands, configs, and logs. / 我已从命令、配置和日志中彻底移除所有敏感信息（Cookie、Token、账号凭证、XEAPI 密钥、青龙登录变量、状态文件和代理 CA 私钥等）。"
+          required: true
+        - label: "I have NOT uploaded copyrighted audio files or unsanitized HAR/NCM files containing personal data. / 我未上传受版权保护的音频文件或包含个人隐私的未脱敏 HAR/NCM 文件。"
+          required: true
+        - label: "This is NOT a security vulnerability (report security issues via Security Advisory instead). / 这不是安全漏洞（安全问题请通过 Security Advisory 私密上报）。"
+          required: true

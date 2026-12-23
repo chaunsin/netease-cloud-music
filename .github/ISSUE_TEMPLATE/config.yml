@@ -1,0 +1,14 @@
+# Copyright (c) 2024-2026 chaunsin
+# SPDX-License-Identifier: MIT
+
+blank_issues_enabled: false
+contact_links:
+  - name: "🤖 AI Issue Guidelines / AI 提交规范"
+    url: "https://github.com/chaunsin/netease-cloud-music/blob/master/.github/ISSUE_GUIDELINES.md"
+    about: "Read this guide before creating issues via AI, gh CLI, or MCP tools. / 使用 AI、gh CLI 或 MCP 工具发起 Issue 前请先查阅本准则。"
+  - name: "🔒 Security Vulnerability / 安全漏洞上报"
+    url: "https://github.com/chaunsin/netease-cloud-music/security/advisories/new"
+    about: "Report security vulnerabilities privately. Do NOT open public issues for security bugs. / 私密报告安全漏洞，请勿公开提交。"
+  - name: "💬 GitHub Discussions / 社区讨论"
+    url: "https://github.com/chaunsin/netease-cloud-music/discussions"
+    about: "Community chat, Q&A, and open discussions. / 社区交流、方案探讨与自由讨论。"

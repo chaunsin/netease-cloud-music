@@ -1,0 +1,79 @@
+# Copyright (c) 2024-2026 chaunsin
+# SPDX-License-Identifier: MIT
+
+name: "💡 Feature Request / 功能建议"
+description: "Suggest a new feature, CLI command/flag, API endpoint wrapper, or enhancement / 提出针对 CLI、Go SDK/API 或部署方式的新功能、接口封装与能力增强建议"
+title: "[Feature]: "
+labels: ["enhancement"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Thank you for proposing a feature! / 感谢提出宝贵的功能建议！
+        Please describe your proposal clearly. You may submit in English or Chinese.
+        请清晰描述您的方案与建议。欢迎使用中文或英文提交。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component / 涉及领域"
+      description: "Which component is this feature intended for? / 该功能建议面向哪个组件？"
+      options:
+        - "CLI (ncmctl commands / flags / config)"
+        - "Go SDK / API (api/*, api/weapi, api/eapi, api/xeapi, pkg/*)"
+        - "Docker / QingLong (容器部署与青龙脚本)"
+        - "AI Skill / Repository tooling (skills/ncmctl, .claude/skills, repository docs)"
+        - "Multiple / Cross-cutting (多模块 / 全局)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem / Motivation / 需求背景与痛点"
+      description: "Is your feature request related to a problem, missing API endpoint, or workflow limitation? / 该功能建议是否源于某个实际痛点、缺失接口或现有能力限制？"
+      placeholder: "e.g., Currently there is no CLI flag or weapi wrapper to export playlist metadata in JSON format..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: "Proposed Solution / 建议的解决方案或特性设计"
+      description: "Describe the solution, API signature, or CLI commands/flags you would like to see / 描述您期望的解决方案、Go API 设计或 CLI 命令与参数"
+      placeholder: |
+        - For CLI: Add subcommand/flag `ncmctl ... --format json`
+        - For Go SDK: Add `(*weapi.Api).MethodName(ctx, req)` wrapping endpoint `/weapi/...`
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives Considered / 考虑过的替代方案"
+      description: "Have you considered any alternative solutions or workarounds? / 您是否考虑过其他替代方案或变通方法？"
+      placeholder: "e.g., Calling an existing wrapper via `ncmctl curl` or post-processing output with a shell script..."
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: "Additional Context / 补充上下文与参考"
+      description: "Add any other context, sanitized endpoint paths/payload schemas, screenshots, or reference projects (do NOT paste cookies or tokens) / 提供补充信息、脱敏后的接口路径/字段结构、截图或参考实现（请勿包含 Cookie 或凭证）"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Checklist / 确认事项"
+      description: "Please check the following items before submitting / 提交前请确认以下各项"
+      options:
+        - label: "I have searched existing issues and PRs to ensure this has not already been proposed. / 我已搜索过现有的 Issue 与 PR，确认该功能未被重复提出。"
+          required: true
+        - label: "I have removed all sensitive data (cookies, tokens, account info, XEAPI keys, and QingLong credentials) from any request/response samples. / 若附带了接口示例，我已移除所有 Cookie、Token、账号信息、XEAPI 密钥和青龙凭证。"
+          required: true
+        - label: "I am willing to submit a Pull Request to implement this feature if approved. / 如果该方案获批，我愿意提交 PR 协助实现（非强制）。"
+          required: false
