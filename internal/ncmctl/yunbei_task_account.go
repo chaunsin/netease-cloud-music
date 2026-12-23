@@ -32,12 +32,12 @@ func (runtime *yunBeiRuntime) loadReserveInfo(ctx context.Context) (*eapi.Yunbei
 	}
 
 	if reply.Code != 200 || !reply.Success {
-		return nil, fmt.Errorf(
+		return nil, yunBeiReplyError(reply.Code, fmt.Errorf(
 			"YunbeiReserveInfo: code=%d success=%t message=%q",
 			reply.Code,
 			reply.Success,
 			reply.Message,
-		)
+		))
 	}
 	return &reply.Data, nil
 }
@@ -76,12 +76,12 @@ func runYunBeiReserve(ctx context.Context, runtime *yunBeiRuntime, snapshot *yun
 			}
 
 			if booked.Code != 200 || !booked.Success {
-				return fmt.Errorf(
+				return yunBeiReplyError(booked.Code, fmt.Errorf(
 					"YunbeiReserveBooked: code=%d success=%t message=%q",
 					booked.Code,
 					booked.Success,
 					booked.Message,
-				)
+				))
 			}
 
 			runtime.println("  预约活动: 预约请求已接受")
@@ -105,12 +105,12 @@ func runYunBeiReserve(ctx context.Context, runtime *yunBeiRuntime, snapshot *yun
 			}
 
 			if received.Code != 200 || !received.Success {
-				return fmt.Errorf(
+				return yunBeiReplyError(received.Code, fmt.Errorf(
 					"YunbeiReserveRewardReceive: code=%d success=%t message=%q",
 					received.Code,
 					received.Success,
 					received.Message,
-				)
+				))
 			}
 
 			runtime.printf("  预约活动: 已领取 %d 云贝\n", received.Data.CurrentAmount)
@@ -144,7 +144,7 @@ func runYunBeiSign(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBei
 	}
 
 	if reply.Code != 200 {
-		return fmt.Errorf("YunBeiSignIn: code=%d message=%q", reply.Code, reply.Message)
+		return yunBeiReplyError(reply.Code, fmt.Errorf("YunBeiSignIn: code=%d message=%q", reply.Code, reply.Message))
 	}
 
 	if reply.Data.Sign {
@@ -206,6 +206,7 @@ func runYunBeiSign(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBei
 
 		currentID := int64(0)
 		currentState := yunBeiLotteryUnavailable
+		stateFailed := false
 
 		for itemIndex := range progress.Data.LotteryConfig {
 			item := &progress.Data.LotteryConfig[itemIndex]
@@ -215,11 +216,18 @@ func runYunBeiSign(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBei
 
 			currentID = item.BaseLotteryId
 
-			currentState, err = classifyYunBeiLotteryState(item.BaseLotteryStatus, item.BaseLotteryId)
-			if err != nil {
-				resultErrs = append(resultErrs, fmt.Errorf("sign day %d base before claim: %w", claim.signDay, err))
+			state, stateErr := classifyYunBeiLotteryState(item.BaseLotteryStatus, item.BaseLotteryId)
+			if stateErr != nil {
+				resultErrs = append(resultErrs, fmt.Errorf("sign day %d base before claim: %w", claim.signDay, stateErr))
+				stateFailed = true
+			} else {
+				currentState = state
 			}
 			break
+		}
+
+		if stateFailed {
+			continue
 		}
 
 		if currentState == yunBeiLotteryClaimed {
@@ -250,20 +258,25 @@ func runYunBeiSign(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBei
 		}
 
 		if lottery.Code != 200 || !lottery.Data {
-			resultErrs = append(resultErrs, fmt.Errorf(
+			err := yunBeiReplyError(lottery.Code, fmt.Errorf(
 				"YunBeiSignLottery(%d): code=%d data=%t message=%q",
 				currentID,
 				lottery.Code,
 				lottery.Data,
 				lottery.Message,
 			))
+			resultErrs = append(resultErrs, err)
+
+			if errors.Is(err, errYunBeiSessionExpired) {
+				break
+			}
 			continue
 		}
 
 		refreshed, refreshErr := runtime.loadSignProgress(ctx)
 		if refreshErr != nil {
 			resultErrs = append(resultErrs, fmt.Errorf("refresh sign day %d: %w", claim.signDay, refreshErr))
-			continue
+			break
 		}
 
 		confirmed := false
@@ -285,7 +298,7 @@ func runYunBeiSign(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBei
 				currentID,
 				claim.signDay,
 			))
-			continue
+			break
 		}
 
 		progress = refreshed
@@ -309,7 +322,7 @@ func (runtime *yunBeiRuntime) loadSignProgress(ctx context.Context) (*weapi.YunB
 	}
 
 	if progress.Code != 200 {
-		return nil, fmt.Errorf("YunBeiSignInProgress: code=%d message=%q", progress.Code, progress.Message)
+		return nil, yunBeiReplyError(progress.Code, fmt.Errorf("YunBeiSignInProgress: code=%d message=%q", progress.Code, progress.Message))
 	}
 	return progress, nil
 }
@@ -360,7 +373,7 @@ func (runtime *yunBeiRuntime) loadBlockedClaimIDs(ctx context.Context, todos []e
 	}
 
 	if list.Code != 200 {
-		return nil, fmt.Errorf("load V3 claim safety state: code=%d message=%q", list.Code, list.Message)
+		return nil, yunBeiReplyError(list.Code, fmt.Errorf("load V3 claim safety state: code=%d message=%q", list.Code, list.Message))
 	}
 
 	if len(list.Data.UnknownBucket) != 0 {
@@ -400,7 +413,7 @@ func runYunBeiClaim(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBe
 	}
 
 	if todo.Code != 200 {
-		return fmt.Errorf("YunBeiTaskTodo: code=%d message=%q", todo.Code, todo.Message)
+		return yunBeiReplyError(todo.Code, fmt.Errorf("YunBeiTaskTodo: code=%d message=%q", todo.Code, todo.Message))
 	}
 
 	blockedClaims, err := runtime.loadBlockedClaimIDs(ctx, todo.Data)
@@ -499,7 +512,18 @@ func runYunBeiClaim(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBe
 		}
 
 		if reply.Code != 200 || !reply.Data {
-			errs = append(errs, fmt.Errorf("YunBeiTaskFinish(%d): code=%d data=%t", claim.UserTaskId, reply.Code, reply.Data))
+			err := yunBeiReplyError(reply.Code, fmt.Errorf(
+				"YunBeiTaskFinish(%d): code=%d data=%t message=%q",
+				claim.UserTaskId,
+				reply.Code,
+				reply.Data,
+				reply.Message,
+			))
+			errs = append(errs, err)
+
+			if errors.Is(err, errYunBeiSessionExpired) {
+				break
+			}
 			continue
 		}
 
@@ -510,7 +534,11 @@ func runYunBeiClaim(ctx context.Context, runtime *yunBeiRuntime, snapshot *yunBe
 		}
 
 		if refreshed.Code != 200 {
-			errs = append(errs, fmt.Errorf("refresh YunBeiTaskTodo(%d): code=%d message=%q", claim.UserTaskId, refreshed.Code, refreshed.Message))
+			errs = append(errs, fmt.Errorf(
+				"refresh YunBeiTaskTodo(%d): %w",
+				claim.UserTaskId,
+				yunBeiReplyError(refreshed.Code, fmt.Errorf("code=%d message=%q", refreshed.Code, refreshed.Message)),
+			))
 			break
 		}
 

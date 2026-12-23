@@ -135,10 +135,9 @@ func (c *Task) addFlags() {
 	c.cmd.PersistentFlags().StringVar(&c.opts.SignInOptsCrontab, "sign.cron", "0 10 * * *", "five-field cron schedule for the sign task")
 	c.cmd.PersistentFlags().BoolVar(&c.opts.Automatic, "sign.automatic", false, "claim eligible rewards during sign-in (increased account risk)")
 
-	c.cmd.PersistentFlags().BoolVar(&c.opts.YunBei, "yunbei", false, "schedule the YunBei task job")
+	c.cmd.PersistentFlags().BoolVar(&c.opts.YunBei, "yunbei", false, "schedule the YunBei task job (runs all tasks unless --yunbei.task is set)")
 	c.cmd.PersistentFlags().StringVar(&c.opts.YunBeiCron, "yunbei.cron", "0 12 * * *", "five-field cron schedule for the YunBei task")
-	c.cmd.PersistentFlags().StringSliceVar(&c.opts.YunBeiOpts.Tasks, "yunbei.task", nil, "YunBei tasks to run; comma-separated or repeated")
-	c.cmd.PersistentFlags().BoolVar(&c.opts.YunBeiOpts.All, "yunbei.all", false, "run every YunBei task, including account-changing and long-running actions")
+	c.cmd.PersistentFlags().StringSliceVar(&c.opts.YunBeiOpts.Tasks, "yunbei.task", nil, "YunBei tasks to run; comma-separated or repeated (default: all; see 'ncmctl yunbei --help')")
 	c.cmd.PersistentFlags().StringVar(&c.opts.YunBeiOpts.Title, "yunbei.title", "", "title override for the public YunBei note")
 	c.cmd.PersistentFlags().StringVar(&c.opts.YunBeiOpts.Message, "yunbei.message", "", "message override for the public YunBei note; at least 20 Unicode characters")
 	c.cmd.PersistentFlags().StringVar(&c.opts.YunBeiOpts.Image, "yunbei.image", "", "local JPEG, PNG, GIF or WebP image for the public YunBei note; up to 20 MiB")
@@ -286,7 +285,7 @@ func (c *Task) validate() error {
 
 func (c *Task) validateYunBeiSelection() error {
 	yunBeiFlagChanged := slices.ContainsFunc([]string{
-		"yunbei.cron", "yunbei.task", "yunbei.all", "yunbei.title", "yunbei.message", "yunbei.image", "yunbei.delete",
+		"yunbei.cron", "yunbei.task", "yunbei.title", "yunbei.message", "yunbei.image", "yunbei.delete",
 	}, func(name string) bool {
 		return c.cmd.PersistentFlags().Changed(name)
 	})
@@ -297,10 +296,6 @@ func (c *Task) validateYunBeiSelection() error {
 	if c.opts.RunAll {
 		if c.cmd.PersistentFlags().Changed("yunbei") && !c.opts.YunBei {
 			return errors.New("--yunbei=false conflicts with --runAll")
-		}
-
-		if c.cmd.PersistentFlags().Changed("yunbei.all") && !c.opts.YunBeiOpts.All {
-			return errors.New("--yunbei.all=false conflicts with --runAll")
 		}
 
 		if len(c.opts.YunBeiOpts.Tasks) != 0 {
@@ -321,11 +316,7 @@ func (c *Task) validateYunBeiSelection() error {
 
 func (c *Task) effectiveYunBeiOpts() YunBeiOpts {
 	opts := c.opts.YunBeiOpts
-
 	opts.Tasks = slices.Clone(opts.Tasks)
-	if c.opts.RunAll {
-		opts.All = true
-	}
 	return opts
 }
 

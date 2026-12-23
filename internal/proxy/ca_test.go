@@ -24,6 +24,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoadOrCreateCAGeneratesAndReuses(t *testing.T) {
@@ -76,6 +79,67 @@ func TestLoadOrCreateCAGeneratesAndReuses(t *testing.T) {
 
 	if !bytes.Equal(ca.Certificate[0], firstCertificate) {
 		t.Fatal("second loadOrCreateCA() did not reuse certificate")
+	}
+}
+
+func TestLoadOrCreateCAConcurrentFirstStart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "proxy")
+	certPath := filepath.Join(dir, "ca.crt")
+	keyPath := filepath.Join(dir, "ca.key")
+
+	type result struct {
+		ca      *tls.Certificate
+		created bool
+		err     error
+	}
+
+	const workers = 8
+
+	results := make([]result, workers)
+	start := make(chan struct{})
+
+	var wg sync.WaitGroup
+
+	for i := range workers {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+
+			<-start
+
+			ca, created, err := loadOrCreateCA(certPath, keyPath, true)
+			results[index] = result{ca: ca, created: created, err: err}
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+
+	createdCount := 0
+
+	for i, res := range results {
+		require.NoError(t, res.err, "worker %d", i)
+		require.NotNil(t, res.ca, "worker %d", i)
+
+		if res.created {
+			createdCount++
+		}
+
+		require.Equal(t, results[0].ca.Leaf.Raw, res.ca.Leaf.Raw, "worker %d CA mismatch", i)
+	}
+
+	assert.Equal(t, 1, createdCount, "exactly one caller should create the CA")
+
+	loaded, err := loadCA(certPath, keyPath)
+	require.NoError(t, err)
+	assert.Equal(t, results[0].ca.Leaf.Raw, loaded.Leaf.Raw)
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 2, "no temporary certificate files may remain")
+
+	if runtime.GOOS != "windows" {
+		assertPermissions(t, keyPath, 0o600)
 	}
 }
 

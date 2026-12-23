@@ -10,7 +10,7 @@ require (
 	github.com/cheggaaa/pb/v3 v3.2.1
 	github.com/dgraph-io/badger/v4 v4.9.6
 	github.com/dhowden/tag v0.0.0-20240417053706-3d75831295e8
-	github.com/elazarl/goproxy v1.9.0
+	github.com/elazarl/goproxy v1.9.5
 	github.com/go-flac/flacpicture/v2 v2.0.2
 	github.com/go-flac/flacvorbis/v2 v2.0.2
 	github.com/go-flac/go-flac/v2 v2.0.4

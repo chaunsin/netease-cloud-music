@@ -56,7 +56,7 @@ func (w *blockingWriter) unblock() {
 
 func TestRecorderQueueDoesNotBlockRequestCapture(t *testing.T) {
 	writer := &blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
-	recorder := newRecorder(writer, 1024, false)
+	recorder := newRecorder(writer, io.Discard, 1024, false, nil)
 
 	t.Cleanup(func() {
 		writer.unblock()
@@ -128,7 +128,7 @@ func TestRecorderReportsCaptureOutputFailureOnce(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var diagnostics lockedBuffer
 
-			recorder := newRecorderWithXeapiSessions(tt.writer, &diagnostics, 1024, true, nil)
+			recorder := newRecorder(tt.writer, &diagnostics, 1024, true, nil)
 
 			t.Cleanup(func() { recorder.CloseWithTimeout(time.Second) })
 
@@ -166,7 +166,7 @@ func (w errorCaptureWriter) Write([]byte) (int, error) {
 func TestRecorderEscapesMetadataAndRawControlBodies(t *testing.T) {
 	var output bytes.Buffer
 
-	recorder := newRecorder(&output, 1024, true)
+	recorder := newRecorder(&output, io.Discard, 1024, true, nil)
 	t.Cleanup(recorder.Close)
 
 	state := &captureState{
@@ -297,7 +297,7 @@ func TestRecorderMarksIncompleteXEAPIObservationPartial(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var output bytes.Buffer
 
-			recorder := newRecorder(&output, 1024, false)
+			recorder := newRecorder(&output, io.Discard, 1024, false, nil)
 
 			requestURL, err := url.Parse("https://music.163.com/xeapi/test")
 			if err != nil {
@@ -347,7 +347,7 @@ func TestRecorderMarksIncompleteXEAPIResponsePartial(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var output bytes.Buffer
 
-			recorder := newRecorder(&output, 1024, false)
+			recorder := newRecorder(&output, io.Discard, 1024, false, nil)
 			t.Cleanup(recorder.Close)
 
 			requestURL, err := url.Parse("https://music.163.com/xeapi/test")
@@ -413,7 +413,7 @@ func TestRecorderRedactsXEAPIRAndLogicalMetadata(t *testing.T) {
 		sessions := newXeapiSessionCache([]XeapiSessionSeed{{
 			ID: sessionID, Key: sessionKey, Source: XeapiSessionSourceCommandLine,
 		}})
-		recorder := newRecorderWithXeapiSessions(&output, io.Discard, 1<<20, showSensitive, sessions)
+		recorder := newRecorder(&output, io.Discard, 1<<20, showSensitive, sessions)
 		t.Cleanup(recorder.Close)
 
 		state := &captureState{
@@ -504,7 +504,7 @@ func TestRedactURLPreservesMalformedXEAPIFields(t *testing.T) {
 
 func TestXeapiSessionHeaderDiagnosticDoesNotBlockOrExposeKey(t *testing.T) {
 	writer := &blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
-	recorder := newRecorderWithXeapiSessions(io.Discard, writer, 1024, true, nil)
+	recorder := newRecorder(io.Discard, writer, 1024, true, nil)
 
 	t.Cleanup(func() {
 		writer.unblock()
@@ -547,7 +547,7 @@ func TestRecorderDoesNotApplyLaterXeapiSessionToQueuedRequest(t *testing.T) {
 
 	writer := &blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
 	sessions := newXeapiSessionCache(nil)
-	recorder := newRecorderWithXeapiSessions(writer, io.Discard, 1<<20, false, sessions)
+	recorder := newRecorder(writer, io.Discard, 1<<20, false, sessions)
 
 	t.Cleanup(func() {
 		writer.unblock()
@@ -605,7 +605,7 @@ func TestRecorderRedactsXeapiSessionID(t *testing.T) {
 	t.Run("redacted when showSensitive is false", func(t *testing.T) {
 		var buf bytes.Buffer
 
-		r := newRecorder(&buf, 1024, false)
+		r := newRecorder(&buf, io.Discard, 1024, false, nil)
 		defer r.Close()
 
 		sid := sessionID
@@ -636,7 +636,7 @@ func TestRecorderRedactsXeapiSessionID(t *testing.T) {
 	t.Run("exposed when showSensitive is true", func(t *testing.T) {
 		var buf bytes.Buffer
 
-		r := newRecorder(&buf, 1024, true)
+		r := newRecorder(&buf, io.Discard, 1024, true, nil)
 		defer r.Close()
 
 		sid := sessionID

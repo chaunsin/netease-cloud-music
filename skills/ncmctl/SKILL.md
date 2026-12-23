@@ -9,6 +9,9 @@ description: >-
   HTTP(S) capture proxy. Also use it for ncmctl flags, shell completion, config files, runtime paths,
   credentials, and proxy CA safety. Do not trigger for general music recommendations, official app usage, or repository
   development; the repository-local ncmctl-dev skill covers source changes.
+matadata:
+  author: chaunsin
+  version: "0.4"   
 ---
 
 # ncmctl User Guide
@@ -47,7 +50,7 @@ Prebuilt binaries are published on the project's GitHub Releases page.
 | `login` | No | Phone/SMS, password, Cookie, CookieCloud, or QR login |
 | `logout` | Existing session | Log out, remove the default Cookie and XEAPI state, and optionally remove the anonymous token |
 | `task` | Yes | Schedule sign, YunBei, partner, scrobble, daily song challenge, and fans-group jobs |
-| `yunbei` | Yes | Inspect YunBei state or explicitly run selected YunBei tasks |
+| `yunbei` | Yes | Inspect YunBei state or run YunBei tasks (all registered tasks by default) |
 | `share` | Yes | Publish a public daily song note, inspect status, or draw rewards |
 | `fansgroup` | Yes | Inspect or run fans-group daily missions; execution may publish public notes that are kept by default |
 | `sign` | Yes | Run YunBei and VIP daily sign-in actions; VIP sign-in needs no active entitlement |
@@ -120,11 +123,12 @@ Use `ncmctl fansgroup status` for a read-only view. Running `ncmctl fansgroup` e
 
 ```bash
 ncmctl yunbei status
+ncmctl yunbei
 ncmctl yunbei --task sign,claim
-ncmctl yunbei --all --delete
+ncmctl yunbei --delete
 ```
 
-Execution requires `--task` or `--all`. `--all` can publish a public note, temporarily change follow/like state, download bounded media samples, and spend the server-reported remaining playback time. Tasks without a stable server identity are displayed and skipped; ncmctl never routes a write by a translated task name. `--delete` applies only to a note created by that run.
+Without `--task`, execution runs every registered task; `--task` selects specific tasks. Running the default full set (or `--task publish-note`) can publish a public note, temporarily change follow/like state, download bounded media samples, and spend the server-reported remaining playback time. Tasks without a stable server identity are displayed and skipped; ncmctl never routes a write by a translated task name. `--delete` applies only to a note created by that run. Run `ncmctl yunbei --help` for every task identifier and its behavior.
 
 ### Download a playlist
 

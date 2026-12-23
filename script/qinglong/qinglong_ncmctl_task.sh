@@ -27,6 +27,13 @@ NCMCTL_QINGLONG_PARTNER=${NCMCTL_QINGLONG_PARTNER:-true}
 NCMCTL_QINGLONG_SHARE=${NCMCTL_QINGLONG_SHARE:-false}
 # 是否开启乐迷团每日任务，默认关闭
 NCMCTL_QINGLONG_FANSGROUP=${NCMCTL_QINGLONG_FANSGROUP:-false}
+# 是否开启云贝任务，默认关闭（包含签到、领奖、互动、公开发布动态等副作用）
+NCMCTL_QINGLONG_YUNBEI=${NCMCTL_QINGLONG_YUNBEI:-false}
+# 云贝任务标识（逗号分隔，如 sign,claim,reserve），留空执行全部支持的任务
+# 合法标识可通过 ncmctl yunbei --help 查看
+NCMCTL_QINGLONG_YUNBEI_TASKS=${NCMCTL_QINGLONG_YUNBEI_TASKS:-}
+# 云贝任务是否删除本次创建的公开动态，默认关闭
+NCMCTL_QINGLONG_YUNBEI_DELETE=${NCMCTL_QINGLONG_YUNBEI_DELETE:-false}
 
 # 将变量值转换为小写
 to_lower() {
@@ -66,4 +73,19 @@ if [[ "$(to_lower "${NCMCTL_QINGLONG_FANSGROUP}")" == "true" ]]; then
   echo ">>> 执行乐迷团每日任务 <<<"
   ncmctl fansgroup
   echo "--- 执行乐迷团每日任务完成 ---"
+fi
+
+# 执行云贝任务，可能发布公开动态、点赞/关注/收藏或长时间播放；与 sign 的签到能力重叠（已完成的签到服务端会自动跳过）。
+# 放在最后执行：任一云贝子任务失败或未确认时命令返回非零状态，避免 set -e 阻断前面的其他任务。
+if [[ "$(to_lower "${NCMCTL_QINGLONG_YUNBEI}")" == "true" ]]; then
+  echo ">>> 执行云贝任务 <<<"
+  yunbei_args=()
+  if [[ -n "${NCMCTL_QINGLONG_YUNBEI_TASKS}" ]]; then
+    yunbei_args+=(--task "${NCMCTL_QINGLONG_YUNBEI_TASKS}")
+  fi
+  if [[ "$(to_lower "${NCMCTL_QINGLONG_YUNBEI_DELETE}")" == "true" ]]; then
+    yunbei_args+=(--delete)
+  fi
+  ncmctl yunbei "${yunbei_args[@]}"
+  echo "--- 执行云贝任务完成 ---"
 fi

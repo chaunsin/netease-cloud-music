@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestRedactHeadersDoesNotMutateInput(t *testing.T) {
@@ -490,11 +492,12 @@ func TestRedactTextBestEffort(t *testing.T) {
 	input := []byte(strings.Join([]string{
 		"Authorization: Bearer top-secret",
 		"password=hunter2 old_password=old-secret userPassword=camel-secret password_hash=hash-secret safe=visible csrf_token: csrf-secret MUSIC_R_U=renewal-cookie-secret",
+		"api.key: dotted-api-key-secret",
 		"message: keep me",
 	}, "\n"))
 
 	redacted := string(redactText(input, false))
-	for _, secret := range []string{"Bearer top-secret", "hunter2", "old-secret", "camel-secret", "hash-secret", "csrf-secret", "renewal-cookie-secret"} {
+	for _, secret := range []string{"Bearer top-secret", "hunter2", "old-secret", "camel-secret", "hash-secret", "csrf-secret", "renewal-cookie-secret", "dotted-api-key-secret"} {
 		if strings.Contains(redacted, secret) {
 			t.Fatalf("text leaked %q: %s", secret, redacted)
 		}
@@ -632,5 +635,33 @@ func TestDiagnosticWriterRedactsXEAPIOuterR(t *testing.T) {
 	written, err = (&diagnosticWriter{out: &visible, showSensitive: true}).Write(input)
 	if err != nil || written != len(input) || !bytes.Equal(visible.Bytes(), input) {
 		t.Fatalf("showSensitive diagnostic = %d, %v, %q", written, err, visible.String())
+	}
+}
+
+func TestIsResponseEncryptedHintMatchesProtocolKey(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		key   string
+		value any
+		want  bool
+	}{
+		{name: "protocol e_r", key: "e_r", value: "true", want: true},
+		{name: "uppercase e_r", key: "E_R", value: "1", want: true},
+		{name: "bare er compatibility", key: "er", value: true, want: true},
+		{name: "dotted lookalike", key: "e.r", value: "true", want: false},
+		{name: "dashed lookalike", key: "e-r", value: "true", want: false},
+		{name: "spaced lookalike", key: "e r", value: "true", want: false},
+		{name: "invalid utf8 key", key: "e\xff_r", value: "true", want: false},
+		{name: "false value", key: "e_r", value: "false", want: false},
+		{name: "object value", key: "e_r", value: map[string]any{"a": true}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, isResponseEncryptedHint(tt.key, tt.value))
+		})
 	}
 }

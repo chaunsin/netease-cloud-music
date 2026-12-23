@@ -30,7 +30,7 @@ import (
 )
 
 func TestNormalizeYunBeiTasksPreservesFirstOccurrence(t *testing.T) {
-	got, err := normalizeYunBeiTasks([]string{"claim, sign", "claim", "publish-note"}, false)
+	got, err := normalizeYunBeiTasks([]string{"claim, sign", "claim", "publish-note"})
 	require.NoError(t, err)
 	assert.Equal(t, []yunBeiTaskID{yunBeiClaim, yunBeiSign, yunBeiPublishNote}, got)
 }
@@ -52,7 +52,7 @@ func TestNormalizeYunBeiTasksRejectsInvalidValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := normalizeYunBeiTasks(tt.input, false)
+			_, err := normalizeYunBeiTasks(tt.input)
 			require.ErrorContains(t, err, tt.want)
 		})
 	}
@@ -66,8 +66,6 @@ func TestValidateYunBeiOptsSelectionAndPublishScope(t *testing.T) {
 		opts YunBeiOpts
 		want string
 	}{
-		{name: "no selection", want: "no YunBei task selected"},
-		{name: "task and all", opts: YunBeiOpts{Tasks: []string{"sign"}, All: true}, want: "mutually exclusive"},
 		{name: "publish options outside publish", opts: YunBeiOpts{Tasks: []string{"sign"}, Title: "title"}, want: "require publish-note"},
 		{name: "blank title", opts: YunBeiOpts{Tasks: []string{"publish-note"}, Title: "  "}, want: "title must not be empty"},
 		{name: "short message", opts: YunBeiOpts{Tasks: []string{"publish-note"}, Message: "不足二十个字"}, want: "at least 20 Unicode"},
@@ -86,7 +84,11 @@ func TestValidateYunBeiOptsSelectionAndPublishScope(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []yunBeiTaskID{yunBeiSign}, selected)
 
-	selected, err = validateYunBeiOpts(&YunBeiOpts{All: true}, false)
+	selected, err = validateYunBeiOpts(&YunBeiOpts{}, false)
+	require.NoError(t, err)
+	require.Len(t, selected, 12)
+
+	selected, err = validateYunBeiOpts(&YunBeiOpts{Title: "title"}, false)
 	require.NoError(t, err)
 	require.Len(t, selected, 12)
 }
@@ -145,7 +147,6 @@ func TestYunBeiStatusRejectsEveryExplicitExecutionFlag(t *testing.T) {
 		value string
 	}{
 		{name: "task", value: "sign"},
-		{name: "all", value: "false"},
 		{name: "title", value: ""},
 		{name: "message", value: ""},
 		{name: "image", value: ""},
@@ -164,11 +165,20 @@ func TestYunBeiStatusRejectsEveryExplicitExecutionFlag(t *testing.T) {
 
 func TestYunBeiValidationFailsBeforeClientCreation(t *testing.T) {
 	command := NewYunBei(&Root{}, nil)
-	require.ErrorContains(t, command.execute(context.Background()), "no YunBei task selected")
-
-	command = NewYunBei(&Root{}, nil)
 	command.opts.Tasks = []string{"unknown"}
 	require.ErrorContains(t, command.execute(context.Background()), "unknown YunBei task")
+}
+
+func TestYunBeiDefaultsToAllTasksAndDocumentsTaskNames(t *testing.T) {
+	command := NewYunBei(&Root{}, nil)
+	require.Nil(t, command.cmd.Flags().Lookup("all"))
+	require.NoError(t, command.validate())
+	require.Len(t, command.selected, len(yunBeiRegistry))
+
+	for _, def := range yunBeiRegistry {
+		assert.Contains(t, command.cmd.Long, string(def.ID)+": "+def.SideEffects)
+		assert.Contains(t, command.cmd.Flags().Lookup("task").Usage, string(def.ID))
+	}
 }
 
 func TestYunBeiRegistryExecutionOrder(t *testing.T) {
@@ -1047,6 +1057,66 @@ func TestYunBeiSignRechecksLaterClaimsAgainstLatestProgress(t *testing.T) {
 	}, transport.paths)
 }
 
+func TestYunBeiSignStopsLaterClaimsAfterProgressRefreshFailure(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"account":{"id":42},"profile":{"userId":42,"nickname":"tester"}}`),
+		[]byte(`{"code":200,"data":{"sign":false}}`),
+		[]byte(
+			`{"code":200,"data":{"lotteryConfig":[` +
+				`{"signDay":1,"baseGrant":{"name":"1云贝"},"baseLotteryId":101,"baseLotteryStatus":0},` +
+				`{"signDay":3,"baseGrant":{"name":"3云贝"},"baseLotteryId":303,"baseLotteryStatus":0}]}}`,
+		),
+		[]byte(`{"code":200,"data":true}`),
+		[]byte(`{"code":500,"message":"refresh failed"}`),
+		[]byte(`{"code":200,"data":true}`),
+		[]byte(`{"code":500,"message":"refresh failed"}`),
+	})
+
+	command := NewYunBei(&Root{}, nil)
+	command.selected = []yunBeiTaskID{yunBeiSign}
+	err := command.run(context.Background(), client)
+	require.ErrorContains(t, err, "refresh sign day 1")
+	require.ErrorContains(t, err, "code=500")
+	assert.Equal(t, []string{
+		"/weapi/w/nuser/account/get",
+		"/weapi/pointmall/user/sign",
+		"/weapi/pointmall/user/sign/config",
+		"/weapi/pointmall/user/sign/lottery/get",
+		"/weapi/pointmall/user/sign/config",
+	}, transport.paths)
+}
+
+func TestYunBeiSignReportsInvalidRefreshedLotteryStateOnce(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"account":{"id":42},"profile":{"userId":42,"nickname":"tester"}}`),
+		[]byte(`{"code":200,"data":{"sign":false}}`),
+		[]byte(
+			`{"code":200,"data":{"lotteryConfig":[` +
+				`{"signDay":1,"baseGrant":{"name":"1云贝"},"baseLotteryId":101,"baseLotteryStatus":0},` +
+				`{"signDay":3,"baseGrant":{"name":"3云贝"},"baseLotteryId":303,"baseLotteryStatus":0}]}}`,
+		),
+		[]byte(`{"code":200,"data":true}`),
+		[]byte(
+			`{"code":200,"data":{"lotteryConfig":[` +
+				`{"signDay":1,"baseGrant":{"name":"1云贝"},"baseLotteryId":101,"baseLotteryStatus":1},` +
+				`{"signDay":3,"baseGrant":{"name":"3云贝"},"baseLotteryId":303,"baseLotteryStatus":2}]}}`,
+		),
+	})
+
+	command := NewYunBei(&Root{}, nil)
+	command.selected = []yunBeiTaskID{yunBeiSign}
+	err := command.run(context.Background(), client)
+	require.ErrorContains(t, err, "unsupported lottery state")
+	assert.NotContains(t, err.Error(), "no longer claimable")
+	assert.Equal(t, []string{
+		"/weapi/w/nuser/account/get",
+		"/weapi/pointmall/user/sign",
+		"/weapi/pointmall/user/sign/config",
+		"/weapi/pointmall/user/sign/lottery/get",
+		"/weapi/pointmall/user/sign/config",
+	}, transport.paths)
+}
+
 func TestYunBeiSignDoesNotGuessExtraLotteryClaimPath(t *testing.T) {
 	client, transport := newSignFlowClient(t, [][]byte{
 		[]byte(`{"code":200,"account":{"id":42},"profile":{"userId":42,"nickname":"tester"}}`),
@@ -1314,6 +1384,62 @@ func TestYunBeiLikeCommentRejectsCommentWithoutUserIdentity(t *testing.T) {
 
 	require.NoError(t, runYunBeiLikeComment(context.Background(), runtime, snapshot))
 	assert.Equal(t, yunBeiUnavailable, snapshot.State)
+	assert.Equal(t, []string{
+		"/weapi/v3/discovery/recommend/songs",
+		"/weapi/v1/resource/comments/R_SO_4_9",
+	}, transport.paths)
+}
+
+func TestYunBeiLikeCommentSkipsBrokenSongAndUsesNext(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"data":{"dailySongs":[{"id":8,"name":"broken"},{"id":9,"name":"song"}]}}`),
+		[]byte(`{"code":500,"message":"comments closed"}`),
+		[]byte(`{"code":200,"comments":[{"commentId":7,"liked":false,"user":{"userId":99}}]}`),
+		[]byte(`{"code":200}`),
+		[]byte(`{"code":200}`),
+		[]byte(`{"code":200,"comments":[{"commentId":7,"liked":false,"user":{"userId":99}}]}`),
+	})
+
+	command := NewYunBei(&Root{}, nil)
+
+	var output bytes.Buffer
+	command.cmd.SetOut(&output)
+
+	runtime := newYunBeiRuntime(command, weapi.New(client), eapi.New(client), 42)
+	runtime.loadSnapshot = func(context.Context) (*yunBeiSnapshot, error) {
+		return &yunBeiSnapshot{Tasks: []*yunBeiTaskSnapshot{{
+			ID: yunBeiLikeComment, State: yunBeiClaimed, Current: 1, Target: 1,
+		}}}, nil
+	}
+	snapshot := &yunBeiTaskSnapshot{ID: yunBeiLikeComment, State: yunBeiPending, Target: 1}
+
+	require.NoError(t, runYunBeiLikeComment(context.Background(), runtime, snapshot))
+	assert.Equal(t, yunBeiClaimed, snapshot.State)
+	require.Len(t, runtime.compensations, 1)
+	assert.True(t, runtime.compensations[0].Done)
+	assert.Equal(t, []string{
+		"/weapi/v3/discovery/recommend/songs",
+		"/weapi/v1/resource/comments/R_SO_4_8",
+		"/weapi/v1/resource/comments/R_SO_4_9",
+		"/weapi/v1/comment/like",
+		"/weapi/v1/comment/unlike",
+		"/weapi/v1/resource/comments/R_SO_4_9",
+	}, transport.paths)
+}
+
+func TestYunBeiLikeCommentReturnsErrorWhenAllSongsFail(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"data":{"dailySongs":[{"id":9,"name":"song"}]}}`),
+		[]byte(`{"code":500,"message":"comments closed"}`),
+	})
+
+	runtime := newYunBeiRuntime(NewYunBei(&Root{}, nil), weapi.New(client), eapi.New(client), 42)
+	snapshot := &yunBeiTaskSnapshot{ID: yunBeiLikeComment, State: yunBeiPending, Target: 1}
+
+	err := runYunBeiLikeComment(context.Background(), runtime, snapshot)
+	require.ErrorContains(t, err, "Comments(R_SO_4_9)")
+	require.ErrorContains(t, err, "code=500")
+	assert.Equal(t, yunBeiPending, snapshot.State)
 	assert.Equal(t, []string{
 		"/weapi/v3/discovery/recommend/songs",
 		"/weapi/v1/resource/comments/R_SO_4_9",
@@ -1943,6 +2069,88 @@ func TestYunBeiListenIndieUsesServerSingleAmount(t *testing.T) {
 	}, transport.paths)
 }
 
+func TestYunBeiListenIndieDoesNotConfirmProgressWithoutAuthoritativeIncrease(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"data":{"times":0,"amount":0,"singleAmount":15}}`),
+		[]byte(`{"code":200,"data":[{"songId":9,"songName":"indie","completeStatus":false}]}`),
+		[]byte(`{"code":200,"data":[{"id":9,"url":"https://m1.music.126.net/audio.mp3","code":200}]}`),
+		[]byte(`{"code":200,"data":true}`),
+		[]byte(`{"code":200,"data":{"times":1,"amount":15,"singleAmount":15}}`),
+		[]byte(`{"code":200,"data":{"newbie":null,"normal":{"list":[{"taskId":6718451,"completed":false,"taskPointDetail":[{"progressRate":0,"sumTarget":1}]}]}}}`),
+		encryptSignTestResponse(t, []byte(`{"code":200,"data":[]}`)),
+	})
+
+	command := NewYunBei(&Root{}, nil)
+
+	var output bytes.Buffer
+	command.cmd.SetOut(&output)
+
+	runtime := newYunBeiRuntime(command, weapi.New(client), eapi.New(client), 42)
+	runtime.fetchAudio = func(context.Context, time.Duration, string, int64) error { return nil }
+	runtime.sleep = func(context.Context, time.Duration, ...time.Duration) error { return nil }
+	snapshot := &yunBeiTaskSnapshot{
+		ID: yunBeiListenIndie, TaskID: yunBeiServerTaskListenIndie, Target: 1, State: yunBeiPending,
+	}
+	def := &yunBeiTaskDef{ID: yunBeiListenIndie, Stage: stageSlow, Run: runYunBeiListenIndie}
+
+	progressed, err := command.runYunBeiDefinition(context.Background(), runtime, def, snapshot)
+	require.ErrorContains(t, err, "task state did not change")
+	assert.False(t, progressed)
+	assert.Equal(t, yunBeiUnconfirmed, snapshot.State)
+	assert.Equal(t, int64(0), snapshot.Current)
+	assert.NotContains(t, output.String(), "进度已确认")
+	assert.Equal(t, []string{
+		"/weapi/ad/power/yunbei/distribution/list",
+		"/weapi/ad/power/yunbei/distribution/recommend/song",
+		"/weapi/song/enhance/player/url/v1",
+		"/weapi/ad/power/yunbei/distribution/create",
+		"/weapi/ad/power/yunbei/distribution/list",
+		"/weapi/usertool/task/list/all/v3",
+		"/eapi/usertool/task/todo/query",
+	}, transport.paths)
+}
+
+func TestYunBeiListenIndieSkipsUnplayableSongAndKeepsCandidateAvailable(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"data":{"times":0,"amount":0,"singleAmount":15}}`),
+		[]byte(`{"code":200,"data":[{"songId":8,"songName":"broken","completeStatus":false},{"songId":9,"songName":"indie","completeStatus":false}]}`),
+		[]byte(`{"code":200,"data":[]}`),
+		[]byte(`{"code":200,"data":[{"id":9,"url":"https://m1.music.126.net/audio.mp3","code":200}]}`),
+		[]byte(`{"code":200,"data":true}`),
+		[]byte(`{"code":200,"data":{"times":1,"amount":15,"singleAmount":15}}`),
+		[]byte(`{"code":200,"data":{"newbie":null,"normal":{"list":[{"taskId":6718451,"completed":true,"taskPointDetail":[{"progressRate":1,"sumTarget":1}]}]}}}`),
+		encryptSignTestResponse(t, []byte(`{"code":200,"data":[]}`)),
+	})
+
+	runtime := newYunBeiRuntime(NewYunBei(&Root{}, nil), weapi.New(client), eapi.New(client), 42)
+	runtime.fetchAudio = func(context.Context, time.Duration, string, int64) error { return nil }
+	runtime.sleep = func(context.Context, time.Duration, ...time.Duration) error { return nil }
+	snapshot := &yunBeiTaskSnapshot{
+		ID: yunBeiListenIndie, TaskID: yunBeiServerTaskListenIndie, Target: 1, State: yunBeiPending,
+	}
+
+	require.NoError(t, runYunBeiListenIndie(context.Background(), runtime, snapshot))
+	assert.Equal(t, yunBeiClaimed, snapshot.State)
+	assert.Equal(t, int64(1), snapshot.Current)
+
+	_, brokenAttempted := runtime.attempted[yunBeiActionKey{
+		TaskID:   yunBeiListenIndie,
+		Kind:     "distribution-create",
+		TargetID: "8",
+	}]
+	assert.False(t, brokenAttempted)
+	assert.Equal(t, []string{
+		"/weapi/ad/power/yunbei/distribution/list",
+		"/weapi/ad/power/yunbei/distribution/recommend/song",
+		"/weapi/song/enhance/player/url/v1",
+		"/weapi/song/enhance/player/url/v1",
+		"/weapi/ad/power/yunbei/distribution/create",
+		"/weapi/ad/power/yunbei/distribution/list",
+		"/weapi/usertool/task/list/all/v3",
+		"/eapi/usertool/task/todo/query",
+	}, transport.paths)
+}
+
 func TestYunBeiPlayDailyRecommendUsesMeasuredElapsedTime(t *testing.T) {
 	client, transport := newSignFlowClient(t, [][]byte{
 		encryptSignTestResponse(t, []byte(`{"code":200,"data":{"isMusician":false}}`)),
@@ -2181,7 +2389,7 @@ func TestYunBeiAllPrintsRiskSummaryBeforeFirstWrite(t *testing.T) {
 	command := NewYunBei(&Root{}, nil)
 	command.cmd.SetOut(&output)
 
-	selected, err := normalizeYunBeiTasks(nil, true)
+	selected, err := normalizeYunBeiTasks(nil)
 	require.NoError(t, err)
 
 	command.selected = selected
@@ -2461,6 +2669,49 @@ func TestYunBeiLoginResponseValidation(t *testing.T) {
 	}
 }
 
+func TestYunBeiSessionExpiredStopsLaterStages(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"account":{"id":42},"profile":{"userId":42,"nickname":"tester"}}`),
+		[]byte(`{"code":301,"message":"need login"}`),
+		[]byte(`{"code":200,"data":{"sign":false}}`),
+	})
+
+	command := NewYunBei(&Root{}, nil)
+	command.selected = []yunBeiTaskID{yunBeiSign, yunBeiReserve}
+	err := command.run(context.Background(), client)
+	require.ErrorContains(t, err, "yunbei session expired")
+	require.ErrorContains(t, err, "code=301")
+	assert.Equal(t, []string{
+		"/weapi/w/nuser/account/get",
+		"/weapi/pointmall/user/sign",
+	}, transport.paths)
+}
+
+func TestYunBeiClaimSessionExpiredStopsRemainingRewards(t *testing.T) {
+	client, transport := newSignFlowClient(t, [][]byte{
+		[]byte(`{"code":200,"account":{"id":42},"profile":{"userId":42,"nickname":"tester"}}`),
+		encryptSignTestResponse(t, []byte(`{
+			"code": 200,
+			"data": [
+				{"completed":true,"depositCode":1304,"period":1,"taskName":"first","taskPoint":5,"userTaskId":456},
+				{"completed":true,"depositCode":1305,"period":1,"taskName":"second","taskPoint":6,"userTaskId":789}
+			]
+		}`)),
+		[]byte(`{"code":301,"message":"need login"}`),
+		[]byte(`{"code":301,"message":"need login"}`),
+	})
+
+	command := NewYunBei(&Root{}, nil)
+	command.selected = []yunBeiTaskID{yunBeiClaim}
+	err := command.run(context.Background(), client)
+	require.ErrorContains(t, err, "yunbei session expired")
+	assert.Equal(t, []string{
+		"/weapi/w/nuser/account/get",
+		"/eapi/usertool/task/todo/query",
+		"/weapi/usertool/task/point/receive",
+	}, transport.paths)
+}
+
 func TestNewYunBeiRuntimeProvidesProductionHooks(t *testing.T) {
 	runtime := newYunBeiRuntime(NewYunBei(&Root{}, nil), nil, nil, 42)
 	assert.Equal(t, int64(42), runtime.uid)
@@ -2721,7 +2972,12 @@ func TestTaskYunBeiSelectionAndRunAll(t *testing.T) {
 	assert.True(t, selection.SongShare)
 	assert.True(t, selection.FansGroup)
 	require.NoError(t, command.validate())
-	assert.True(t, command.effectiveYunBeiOpts().All)
+	assert.Empty(t, command.effectiveYunBeiOpts().Tasks)
+
+	command = NewTask(&Root{}, nil)
+	command.opts.YunBei = true
+	require.NoError(t, command.validate())
+	assert.Empty(t, command.effectiveYunBeiOpts().Tasks)
 }
 
 func TestTaskYunBeiValidation(t *testing.T) {
@@ -2736,13 +2992,6 @@ func TestTaskYunBeiValidation(t *testing.T) {
 				require.NoError(t, command.cmd.PersistentFlags().Set("yunbei.title", "title"))
 			},
 			want: "require --yunbei or --runAll",
-		},
-		{
-			name: "yunbei needs tasks",
-			setup: func(command *Task) {
-				command.opts.YunBei = true
-			},
-			want: "no YunBei task selected",
 		},
 		{
 			name: "invalid cron",
@@ -2769,14 +3018,6 @@ func TestTaskYunBeiValidation(t *testing.T) {
 			},
 			want: "--yunbei=false conflicts",
 		},
-		{
-			name: "runAll explicit all false",
-			setup: func(command *Task) {
-				command.opts.RunAll = true
-				require.NoError(t, command.cmd.PersistentFlags().Set("yunbei.all", "false"))
-			},
-			want: "--yunbei.all=false conflicts",
-		},
 	}
 
 	for _, tt := range tests {
@@ -2789,7 +3030,11 @@ func TestTaskYunBeiValidation(t *testing.T) {
 
 	command := NewTask(&Root{}, nil)
 	command.opts.RunAll = true
-	require.NoError(t, command.cmd.PersistentFlags().Set("yunbei.all", "true"))
+	require.NoError(t, command.validate())
+
+	command = NewTask(&Root{}, nil)
+	require.Nil(t, command.cmd.PersistentFlags().Lookup("yunbei.all"))
+	command.opts.YunBei = true
 	require.NoError(t, command.validate())
 }
 
@@ -2837,9 +3082,7 @@ func TestScheduledYunBeiRevalidatesImageAtTrigger(t *testing.T) {
 	require.NoError(t, os.Remove(image))
 	require.NoError(t, os.WriteFile(image, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0}, 0o600))
 
-	require.NotPanics(t, func() {
-		job.Entries()[0].Job.Run()
-	})
+	require.ErrorContains(t, command.execute(context.Background()), "image changed after initial validation")
 }
 
 func TestSignYunBeiGateRetriesAndRunsAfterRelease(t *testing.T) {

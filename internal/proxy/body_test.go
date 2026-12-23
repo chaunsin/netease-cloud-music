@@ -242,6 +242,22 @@ func TestDecodeHTTPContentLimitsExpandedBody(t *testing.T) {
 	require.Len(t, decoded, 128)
 }
 
+func TestDecodeHTTPContentFailureReturnsNoPartialData(t *testing.T) {
+	t.Parallel()
+
+	var compressed bytes.Buffer
+
+	writer := gzip.NewWriter(&compressed)
+	_, err := writer.Write([]byte("inner plaintext"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	decoded, truncated, err := decodeHTTPContent(compressed.Bytes(), "unsupported, gzip", 1<<20)
+	require.Error(t, err)
+	require.False(t, truncated)
+	require.Nil(t, decoded)
+}
+
 type eofWithDataReadCloser struct {
 	data        []byte
 	terminalErr error

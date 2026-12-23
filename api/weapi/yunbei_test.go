@@ -79,6 +79,37 @@ func TestYunBeiTaskListV3TracksNonEmptyUntypedBuckets(t *testing.T) {
 	require.Contains(t, got.Data.UnknownBucket, "seasonal")
 }
 
+func TestYunBeiTaskListV3TreatsWhitespaceEmptyBucketsAsEmpty(t *testing.T) {
+	var got YunBeiTaskListV3Resp
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"code": 200,
+		"data": {
+			"newbie": { },
+			"normal": {"list": [{"taskId": 1}]},
+			"emptyObject": {
+			},
+			"emptyArray": [
+			],
+			"future": null
+		}
+	}`), &got))
+	assert.Empty(t, got.Data.UnknownBucket)
+	require.Len(t, got.Data.Normal.List, 1)
+	assert.Equal(t, int64(1), got.Data.Normal.List[0].TaskId)
+}
+
+func TestYunBeiTaskListV3KeepsNonEmptyNewbieAsUnknownBucket(t *testing.T) {
+	var got YunBeiTaskListV3Resp
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"code": 200,
+		"data": {
+			"newbie": {"list": [{"taskId": 2}]},
+			"normal": {"list": []}
+		}
+	}`), &got))
+	require.Contains(t, got.Data.UnknownBucket, "newbie")
+}
+
 type recordingYunBeiWEAPITransport struct {
 	responses [][]byte
 	paths     []string

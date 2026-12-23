@@ -69,16 +69,13 @@ type yunBeiTaskSnapshot struct {
 	ID          yunBeiTaskID
 	MissionCode string
 	TaskID      int64
-	UserTaskID  int64
 	Name        string
-	Description string
 	Current     int64
 	Target      int64
 	Reward      int64
 	State       yunBeiTaskState
 	Conflicted  bool
 	Claim       *yunBeiClaimRef
-	Action      *yunBeiActionRef
 }
 
 type yunBeiSnapshot struct {
@@ -88,16 +85,7 @@ type yunBeiSnapshot struct {
 }
 
 type yunBeiClaimRef struct {
-	Period      int64
-	UserTaskID  int64
-	DepositCode int64
-}
-
-type yunBeiActionRef struct {
-	TaskID     int64
-	SubAction  string
-	Type       string
-	CheckToken string
+	UserTaskID int64
 }
 
 type yunBeiStage uint8
@@ -126,27 +114,33 @@ type yunBeiTaskDef struct {
 // 关联的任务必须只展示并安全跳过」要求的行为。它们的处理器是待取证的实现, G1 关闭前不得视为
 // 已生效; 注意 spec-004 G6 同时要求这两类「不能注册写路由」, 与当前仍作为 --task 可选值注册
 // 的形态存在差异, 收紧对外文案前需先确认。
-var yunBeiRegistry = []yunBeiTaskDef{
-	{ID: yunBeiSign, Stage: stageAccount, SideEffects: "签到并领取已确认可领的连签奖励", Run: runYunBeiSign},
-	{ID: yunBeiReserve, Stage: stageAccount, SideEffects: "预约活动并领取预约奖励", Run: runYunBeiReserve},
-	{ID: yunBeiViewVIPCenter, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskViewVIPCenter}, SideEffects: "上报会员中心浏览动作", Run: runYunBeiViewVIPCenter},
-	{ID: yunBeiLikeComment, Stage: stageFast, SideEffects: "点赞评论并恢复原状态", Run: runYunBeiLikeComment},
-	{ID: yunBeiFollowArtist, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskFollowArtist}, SideEffects: "关注歌手并恢复原状态", Run: runYunBeiFollowArtist},
-	{ID: yunBeiCollectSong, Stage: stageFast, SideEffects: "收藏歌曲并恢复原状态", Run: runYunBeiCollectSong},
-	{ID: yunBeiLikeSong, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskLikeSong}, SideEffects: "红心歌曲并恢复原状态", Run: runYunBeiLikeSong},
-	{ID: yunBeiPublishNote, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskPublishNote}, SideEffects: "公开发布图文动态", Run: runYunBeiPublishNote},
-	{ID: yunBeiShareSong, Stage: stageFast, SideEffects: "触发站外分享", Run: unsupportedYunBeiTask("G1/G8")},
-	{ID: yunBeiListenIndie, Stage: stageSlow, TaskIDs: []int64{yunBeiServerTaskListenIndie}, SideEffects: "播放并上报小众歌曲", Run: runYunBeiListenIndie},
-	{
-		ID: yunBeiPlayDailyRecommend, Stage: stageSlow, TaskIDs: []int64{yunBeiServerTaskPlayDailyRecommend},
-		SideEffects: "长时间播放并上报每日推荐",
-		// 2026-11-03 实测: startplay/play 经 /weapi/feedback/weblog 返回 code=200 data=success,
-		// 但 taskId 3801300 整轮 27 次 V3 读取恒为 0/1800 (上报后 +189 秒仍未计入), 而同轮走云贝
-		// 专属上报路由的任务都在亚秒级计入。计数来源未取证, 见 spec-004 Q7/G9。
-		EvidenceGap: "播放上报不计数，日推秒数的计数来源未取证（spec-004 Q7）",
-		Run:         runYunBeiPlayDailyRecommend,
-	},
-	{ID: yunBeiClaim, Stage: stageClaim, SideEffects: "领取已完成任务的云贝奖励", Run: runYunBeiClaim},
+var yunBeiRegistry []yunBeiTaskDef
+
+// init 初始化 yunBeiRegistry: 注册表引用的处理器会读取注册表派生身份映射,
+// 直接写成包级变量字面量会被 Go 判定为初始化环。
+func init() {
+	yunBeiRegistry = []yunBeiTaskDef{
+		{ID: yunBeiSign, Stage: stageAccount, SideEffects: "签到并领取已确认可领的连签奖励", Run: runYunBeiSign},
+		{ID: yunBeiReserve, Stage: stageAccount, SideEffects: "预约活动并领取预约奖励", Run: runYunBeiReserve},
+		{ID: yunBeiViewVIPCenter, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskViewVIPCenter}, SideEffects: "上报会员中心浏览动作", Run: runYunBeiViewVIPCenter},
+		{ID: yunBeiLikeComment, Stage: stageFast, SideEffects: "点赞评论并恢复原状态", Run: runYunBeiLikeComment},
+		{ID: yunBeiFollowArtist, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskFollowArtist}, SideEffects: "关注歌手并恢复原状态", Run: runYunBeiFollowArtist},
+		{ID: yunBeiCollectSong, Stage: stageFast, SideEffects: "收藏歌曲并恢复原状态", Run: runYunBeiCollectSong},
+		{ID: yunBeiLikeSong, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskLikeSong}, SideEffects: "红心歌曲并恢复原状态", Run: runYunBeiLikeSong},
+		{ID: yunBeiPublishNote, Stage: stageFast, TaskIDs: []int64{yunBeiServerTaskPublishNote}, SideEffects: "公开发布图文动态", Run: runYunBeiPublishNote},
+		{ID: yunBeiShareSong, Stage: stageFast, SideEffects: "触发站外分享", Run: unsupportedYunBeiTask("G1/G8")},
+		{ID: yunBeiListenIndie, Stage: stageSlow, TaskIDs: []int64{yunBeiServerTaskListenIndie}, SideEffects: "播放并上报小众歌曲", Run: runYunBeiListenIndie},
+		{
+			ID: yunBeiPlayDailyRecommend, Stage: stageSlow, TaskIDs: []int64{yunBeiServerTaskPlayDailyRecommend},
+			SideEffects: "长时间播放并上报每日推荐",
+			// 2026-11-03 实测: startplay/play 经 /weapi/feedback/weblog 返回 code=200 data=success,
+			// 但 taskId 3801300 整轮 27 次 V3 读取恒为 0/1800 (上报后 +189 秒仍未计入), 而同轮走云贝
+			// 专属上报路由的任务都在亚秒级计入。计数来源未取证, 见 spec-004 Q7/G9。
+			EvidenceGap: "播放上报不计数，日推秒数的计数来源未取证（spec-004 Q7）",
+			Run:         runYunBeiPlayDailyRecommend,
+		},
+		{ID: yunBeiClaim, Stage: stageClaim, SideEffects: "领取已完成任务的云贝奖励", Run: runYunBeiClaim},
+	}
 }
 
 type yunBeiTaskIdentityIndex struct {
@@ -155,17 +149,21 @@ type yunBeiTaskIdentityIndex struct {
 }
 
 func yunBeiTaskIdentities() yunBeiTaskIdentityIndex {
-	return yunBeiTaskIdentityIndex{
-		missionCodes: map[string]yunBeiTaskID{},
-		taskIDs: map[int64]yunBeiTaskID{
-			yunBeiServerTaskPlayDailyRecommend: yunBeiPlayDailyRecommend,
-			yunBeiServerTaskListenIndie:        yunBeiListenIndie,
-			yunBeiServerTaskFollowArtist:       yunBeiFollowArtist,
-			yunBeiServerTaskViewVIPCenter:      yunBeiViewVIPCenter,
-			yunBeiServerTaskPublishNote:        yunBeiPublishNote,
-			yunBeiServerTaskLikeSong:           yunBeiLikeSong,
-		},
+	index := yunBeiTaskIdentityIndex{
+		missionCodes: make(map[string]yunBeiTaskID),
+		taskIDs:      make(map[int64]yunBeiTaskID),
 	}
+
+	for _, def := range yunBeiRegistry {
+		for _, missionCode := range def.MissionCodes {
+			index.missionCodes[missionCode] = def.ID
+		}
+
+		for _, taskID := range def.TaskIDs {
+			index.taskIDs[taskID] = def.ID
+		}
+	}
+	return index
 }
 
 type yunBeiResult struct {

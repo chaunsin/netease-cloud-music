@@ -10,7 +10,7 @@
 
 ## 核心原则
 
-**在代码开始编写代码前你需要遵守以下规则:**
+****在代码架构设计、编写、修改、检查代码时,你需要遵守包括但不限于以下规则:****
 
 1. **YAGNI**: 这东西真的有必要存在吗？如果只是推测需要，那就直接省略，一句话说明就好。
 2. **澄清问题**: 当思考过后碰到模糊、不清楚、潜在问题需要澄清提问，而不是忽略或自作主张应交给用户做出选择。
@@ -36,6 +36,8 @@ make help
 ### golangci-lint 操作谨记
 
 - 统一通过 `make` 目标操作（首次缺失或版本不匹配时先执行 `make lint-install`），不要直接调用未校验版本的全局 `golangci-lint`。
+- 代码检查与修复优先使用 `make lintfix`（底层执行锁定版本的 `golangci-lint run --fix`），它在进行 lint 检查的同时能自动修复一部分代码风格与静态检查问题；运行后先检查 `git diff` 确认自动修复符合预期且未混入无关改动，再根据输出报告检查并手动修复剩余的 lint 错误或警告（优先从根源修复，真实问题不用 `nolint` 掩盖），直至复查达到 0 issues。
+- 不得为消除 lint 报错而随意修改 `.golangci.yaml` 规则文件（升级版本或经用户明确确认调整规则除外）：出现代码 lint 问题时优先修改代码解决；仅当确认属于误报或有充分理由必须保留现状时，才在对应代码行或声明处使用 `//nolint:<linter> // <原因说明>` 注释做最小范围抑制，必须写明具体 linter 名称与原因（`nolintlint` 已强制 `require-specific` 和 `require-explanation`），禁止裸写 `//nolint` 或在文件级大范围抑制。
 - `make fmt`、`make lintfix` 和 `make check` 可能修改源码，执行后检查 `git diff`。
 - 升级版本时同步调整 `.golangci-version` 和 `.golangci.yaml`，并通过 `make lint` 验证（勿为压制诊断擅自放宽 `.golangci.yaml`）。
 
@@ -70,6 +72,7 @@ make help
 ## 测试与代码风格
 
 - 测试使用 Go 惯例 `*_test.go`，断言统一复用 `github.com/stretchr/testify/assert` 和 `require`。
+- 测试文件就近放在被测代码所属目录与包内（接口测试按协议归属分别放在 `api/eapi`、`api/weapi` 等对应子包中），禁止将多个子包/协议的测试混放在父级包目录下。
 - 网络协议、加密和编码优先添加固定输入/固定输出的黄金向量，并覆盖畸形输入、边界长度和错误传播。
 - 并发测试避免依赖时间碰运气；使用 channel、context、fake transport 或 `httptest` 建立可控同步点。
 - 不提交凭据、Cookie、真实手机号、CA 私钥、抓包敏感正文、下载音乐或生成的运行文件。

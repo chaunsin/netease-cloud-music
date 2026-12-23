@@ -66,10 +66,6 @@ func newRequestRecord(requestURL *url.URL) (*requestRecord, decodeResult) {
 }
 
 func (record *requestRecord) begin() bool {
-	if record == nil {
-		return false
-	}
-
 	record.mu.Lock()
 	defer record.mu.Unlock()
 
@@ -82,10 +78,6 @@ func (record *requestRecord) begin() bool {
 }
 
 func (record *requestRecord) complete(result *decodeResult) {
-	if record == nil {
-		return
-	}
-
 	record.mu.Lock()
 	if record.completed {
 		record.mu.Unlock()
@@ -104,7 +96,7 @@ func (record *requestRecord) complete(result *decodeResult) {
 }
 
 func (record *requestRecord) onComplete(callback func(decodeResult)) {
-	if record == nil || callback == nil {
+	if callback == nil {
 		return
 	}
 
@@ -136,11 +128,7 @@ type recorder struct {
 	dropped      atomic.Uint64
 }
 
-func newRecorder(out io.Writer, maxBodyBytes int64, showSensitive bool) *recorder {
-	return newRecorderWithXeapiSessions(out, io.Discard, maxBodyBytes, showSensitive, nil)
-}
-
-func newRecorderWithXeapiSessions(out, diagnosticOut io.Writer, maxBodyBytes int64, showSensitive bool, sessions *xeapiSessionCache) *recorder {
+func newRecorder(out, diagnosticOut io.Writer, maxBodyBytes int64, showSensitive bool, sessions *xeapiSessionCache) *recorder {
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = defaultJSONDisplayLimit
 	}
@@ -227,7 +215,7 @@ func (r *recorder) submit(task func()) bool {
 }
 
 func (r *recorder) finishRequest(record *requestRecord, state *captureState) {
-	if record == nil || !record.begin() {
+	if !record.begin() {
 		return
 	}
 

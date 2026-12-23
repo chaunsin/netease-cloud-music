@@ -24,32 +24,24 @@ const (
 
 func validateYunBeiOpts(opts *YunBeiOpts, status bool) ([]yunBeiTaskID, error) {
 	if status {
-		if len(opts.Tasks) != 0 || opts.All || opts.Title != "" || opts.Message != "" || opts.Image != "" || opts.Delete {
+		if len(opts.Tasks) != 0 || opts.Title != "" || opts.Message != "" || opts.Image != "" || opts.Delete {
 			return nil, errors.New("status cannot be combined with execution flags")
 		}
 		return nil, nil
 	}
 
-	if opts.All && len(opts.Tasks) != 0 {
-		return nil, errors.New("--task and --all are mutually exclusive")
-	}
-
-	selected, err := normalizeYunBeiTasks(opts.Tasks, opts.All)
+	selected, err := normalizeYunBeiTasks(opts.Tasks)
 	if err != nil {
 		return nil, err
 	}
 
-	if len(selected) == 0 {
-		return nil, errors.New("no YunBei task selected: specify --task or --all")
-	}
-
-	publishSelected := opts.All || slices.Contains(selected, yunBeiPublishNote)
+	publishSelected := slices.Contains(selected, yunBeiPublishNote)
 	if !publishSelected && (opts.Title != "" || opts.Message != "" || opts.Image != "" || opts.Delete) {
-		return nil, errors.New("--title, --message, --image and --delete require publish-note or --all")
+		return nil, errors.New("--title, --message, --image and --delete require publish-note or running all tasks")
 	}
 
 	if publishSelected {
-		if err := validateNoteContent(opts.Title, opts.Message, opts.Image, yunBeiNoteMinMessage); err != nil {
+		if err := validateNoteContent(opts.Title, opts.Message, "", yunBeiNoteMinMessage); err != nil {
 			return nil, err
 		}
 
@@ -60,8 +52,8 @@ func validateYunBeiOpts(opts *YunBeiOpts, status bool) ([]yunBeiTaskID, error) {
 	return selected, nil
 }
 
-func normalizeYunBeiTasks(tasks []string, all bool) ([]yunBeiTaskID, error) {
-	if all {
+func normalizeYunBeiTasks(tasks []string) ([]yunBeiTaskID, error) {
+	if len(tasks) == 0 {
 		ids := make([]yunBeiTaskID, 0, len(yunBeiRegistry))
 		for _, def := range yunBeiRegistry {
 			ids = append(ids, def.ID)
@@ -107,18 +99,35 @@ func yunBeiTaskNames() string {
 	return strings.Join(names, ", ")
 }
 
+func yunBeiTaskHelp() string {
+	var b strings.Builder
+
+	for index, def := range yunBeiRegistry {
+		if index > 0 {
+			b.WriteByte('\n')
+		}
+
+		fmt.Fprintf(&b, "  - %s: %s", def.ID, def.SideEffects)
+
+		if def.EvidenceGap != "" {
+			fmt.Fprintf(&b, "；当前跳过：%s", def.EvidenceGap)
+		}
+	}
+	return b.String()
+}
+
 func validateYunBeiImage(path string) error {
 	if path == "" {
 		return nil
 	}
 
-	if err := validateLocalImage(path); err != nil {
-		return fmt.Errorf("image: %w", err)
-	}
-
 	info, err := os.Lstat(path)
 	if err != nil {
 		return fmt.Errorf("image: %w", err)
+	}
+
+	if validationErr := validateLocalImageInfo(info); validationErr != nil {
+		return fmt.Errorf("image: %w", validationErr)
 	}
 
 	if info.Size() > dailySongCoverLimit {

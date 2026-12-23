@@ -13,11 +13,11 @@ import (
 func TestValidateListenAddress(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, validateListenAddress("127.0.0.1:9000", false))
-	require.NoError(t, validateListenAddress("[::1]:9000", false))
-	require.Error(t, validateListenAddress(":9000", false))
-	require.Error(t, validateListenAddress("127.0.0.1:0", false))
-	require.Error(t, validateListenAddress("127.0.0.1:65536", false))
+	require.NoError(t, validateListenAddress("127.0.0.1:9000"))
+	require.NoError(t, validateListenAddress("[::1]:9000"))
+	require.Error(t, validateListenAddress(":9000"))
+	require.Error(t, validateListenAddress("127.0.0.1:0"))
+	require.Error(t, validateListenAddress("127.0.0.1:65536"))
 }
 
 func TestNormalizeConfigCAPolicy(t *testing.T) {

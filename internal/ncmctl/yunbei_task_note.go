@@ -105,7 +105,7 @@ func runYunBeiPublishNote(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 	}
 
 	if published.Code != 200 {
-		return fmt.Errorf("EventPublish: code=%d message=%q", published.Code, published.Message)
+		return yunBeiReplyError(published.Code, fmt.Errorf("EventPublish: code=%d message=%q", published.Code, published.Message))
 	}
 
 	if published.Id <= 0 {

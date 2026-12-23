@@ -8,6 +8,7 @@
 >
 > Revised: 2026-09-05 — 补齐子 agent 审查的全部 P2 项，并固化 runAll、即时恢复、gate 重试和 sign 查询隔离决策。
 > Revised: 2026-10-30 — 依授权实测更正 view-vip-center 响应契约为双层包裹（推翻 2026-09-05 的直接布尔结论），并确认非会员账号该任务永不生效、改为跳过。
+> Revised: 2026-12-23 — 移除 `--all` / `--yunbei.all`：`ncmctl yunbei` 与 `task --yunbei` 默认执行全部注册任务，`--task` / `--yunbei.task` 仅用于收窄范围；帮助与文档列出每个任务标识及行为。
 >
 > Evidence update: 2026-09-05 — 根据用户授权提供的两次真实只读响应，修正 V3/todo 关联、签到状态、任务身份和 status 冲突语义；写操作门禁仍按本节记录的剩余证据关闭。
 >
@@ -36,7 +37,7 @@
 
 | # | 决策点 | 选择 | 理由 |
 | --- | --- | --- | --- |
-| D1 | 执行授权 | 无参数不执行；必须显式使用 `--task` 或 `--all` | 发布、互动和长时播放都有账号副作用，不能隐式开启 |
+| D1 | 执行授权 | 无参数默认执行全部注册任务；`--task` 可收窄选择范围；`status` 只读 | 全量执行满足一键日常使用，固定阶段与执行前副作用清单保持副作用可见 |
 | D2 | 任务分发 | 公开英文标识优先映射证据确认的 `missionCode`；响应未提供时回退到证据确认的 V3 `taskId`；中文名称只展示 | 真实响应中 `extInfoMap` 可为 null，不能把 `missionCode` 当成唯一身份，也不能用易变文案路由写操作 |
 | D3 | 完成判定 | 动作后刷新服务端任务状态；只有稳定任务键对应的完成状态或进度增长才算确认 | 防止把 HTTP/业务成功误报为任务完成 |
 | D4 | 状态恢复 | 内存补偿日志记录本次新增状态；每个互动任务确认后立即逆序恢复，`--delete` 图文也立即删除；异常/取消路径由有界清理兜底 | 缩短临时状态暴露时间，不等待后续慢任务或领奖 |
@@ -82,9 +83,9 @@ ncmctl root
 | 任务处理器 | 只执行一个任务族，并在动作后请求快照确认 | 不直接打印整份响应或敏感字段 |
 | `Task` 集成 | 复制 `YunBeiOpts`、校验 cron、注册回调、互斥和停机等待 | 不复制云贝 API 编排 |
 
-云贝命令层采用单文件实现，全部生产代码集中在 `internal/ncmctl/yunbei.go`。文件内部按“命令与校验、数据模型与注册表、快照加载、主编排、任务处理器、补偿与输出”的顺序组织；各方法继续保持单一职责，不因单文件约束合并成万能函数。测试仍放在独立的 `yunbei_test.go`，不计入生产实现文件。
+云贝命令层按职责拆分为 `internal/ncmctl/yunbei*.go` 多个文件：入口与生命周期 `yunbei.go`、参数与图片校验 `yunbei_opts.go`、模型与注册表 `yunbei_registry.go`、快照关联 `yunbei_snapshot.go`、编排与轮次 `yunbei_rounds.go`、运行时与补偿 `yunbei_runtime.go`、状态输出 `yunbei_status.go`、任务处理器 `yunbei_task_account.go`/`yunbei_task_interact.go`/`yunbei_task_note.go`/`yunbei_task_play.go`；媒体下载与采样复用 `internal/ncmctl/media.go`。各文件保持单一职责，不合并成万能函数。测试仍放在独立的 `yunbei_test.go`，不计入生产实现文件。
 
-不增加通用 service/interface 层。离线测试通过 `api.Client.SetTransport` 注入 fake `RoundTripper`；不为测试改造生产调用为一组浅包装接口。
+不增加通用 service/interface 层。离线 API 契约测试通过 `api.Client.SetTransport` 注入 fake `RoundTripper`；编排测试允许替换 runtime 的时间与媒体/发布/上传/快照 hooks（`sleep`、`now`、`withTimeout`、`fetchAudio`、`uploadImage`、`publishEvent`、`loadSnapshot`）以驱动冻结时钟和固定响应，不为测试改造生产调用为一组浅包装接口。
 
 ### 2.3 Module Interactions
 
@@ -117,16 +118,27 @@ ncmctl root
 
 | 文件 | 状态 | 变更内容 |
 | --- | --- | --- |
-| `internal/ncmctl/yunbei.go` | 新增 | 云贝命令全部生产实现：命令、选项、模型、注册表、任务感知查询、编排、全部处理器、安全媒体下载、测试时钟 hook、补偿和输出 |
+| `internal/ncmctl/yunbei.go` | 新增 | 命令、选项校验、信号上下文、客户端生命周期与 `run`/`runCore` 编排入口 |
+| `internal/ncmctl/yunbei_opts.go` | 新增 | 任务选择/冲突校验与发布图文内容、图片校验 |
+| `internal/ncmctl/yunbei_registry.go` | 新增 | 任务标识、状态模型、注册表、身份映射与常量 |
+| `internal/ncmctl/yunbei_snapshot.go` | 新增 | V3/todo 快照加载与稳定键关联 |
+| `internal/ncmctl/yunbei_rounds.go` | 新增 | 观察窗口、阶段编排、三轮收敛与结果汇总 |
+| `internal/ncmctl/yunbei_runtime.go` | 新增 | 运行时状态、动作指纹、补偿/动态清理、时间与媒体 hooks |
+| `internal/ncmctl/yunbei_status.go` | 新增 | `status` 只读查询与任务状态输出 |
+| `internal/ncmctl/yunbei_task_account.go` | 新增 | sign/reserve/claim 处理器与连签状态分类 |
+| `internal/ncmctl/yunbei_task_interact.go` | 新增 | 点赞评论、关注歌手、收藏歌曲、红心歌曲处理器 |
+| `internal/ncmctl/yunbei_task_note.go` | 新增 | 发布图文笔记处理器与动态删除意图 |
+| `internal/ncmctl/yunbei_task_play.go` | 新增 | 会员中心浏览、小众歌曲收听、每日推荐播放处理器 |
+| `internal/ncmctl/media.go`、`share.go` | 共享/修改 | `mediaStrict` 安全媒体下载/音频采样；抽取 `validateLocalImageInfo` 供共用 |
 | `internal/ncmctl/yunbei_test.go` | 新增 | 参数、快照、编排、取消、补偿和 task 集成离线测试 |
 | `internal/ncmctl/ncmctl.go` | 修改 | 注册 `NewYunBei(c, &c.l).Command()` |
 | `internal/ncmctl/task.go` | 修改 | 命名持有 `YunBeiOpts`、flags、选择、cron、共享互斥和有界停机 |
-| `api/weapi/yunbei.go` | 修改 | V3 条目类型别名、状态/领奖所需字段的证据化类型调整 |
-| `api/weapi/yunbei_test.go` | 修改 | 保留 live gate；增加纯 JSON/离线请求契约测试 |
+| `api/weapi/yunbei.go` | 修改 | V3 命名结构体 DTO、状态/领奖字段证据化调整、单次解析与空白容忍的未知 bucket 跟踪 |
+| `api/weapi/yunbei_test.go` | 修改 | 保留 live gate；增加纯 JSON/离线请求契约测试与 bucket 边界测试 |
+| `api/weapi/playlist.go` | 修改 | `PlaylistDetail` 用 `url.Values` 发送 `id/n/s` query，避免 `CryptoModeAPI` 下参数丢失 |
 | `api/eapi/yunbei.go` | 修改 | 待办项补齐已验证字段，必要时补充云贝专用动作 wrapper |
 | `api/eapi/yunbei_test.go` | 修改 | 保留 live gate；增加 EAPI 固定响应和请求字段测试 |
-| `api/options.go`、`api/api.go` | 修改 | 增加请求级敏感日志抑制，解码行为保持不变 |
-| `api/eapi/event.go` | 修改 | 对 NOS token/上传及动态发布启用敏感日志抑制 |
+| `api/options.go`、`api/api.go`、`api/eapi/event.go` | 未实施（遗留） | 请求级敏感日志抑制尚未实现；见 7.3 与 11.2 遗留风险 |
 | `README.md` | 修改 | 顶级命令和高风险副作用摘要 |
 | `docs/usage.md` | 修改 | 完整 flags、status、执行与 task 示例 |
 | `skills/ncmctl/references/commands.md` | 修改 | 用户 Skill 的命令和安全边界 |
@@ -137,7 +149,7 @@ ncmctl root
 
 - 使用现有 `utils.Sleep(ctx, min, max)`；禁止新增另一份 timer/rand helper，禁止直接 `time.Sleep`。
 - 每类等待区间使用集中命名的 `time.Duration` 常量；数值来自对应协议 gate，不在处理器中散落魔数。随机区间由 `utils.Sleep` 内部的 `math/rand/v2` 实现。
-- 生产默认使用 `utils.Sleep`、`time.Now` 和 `context.WithTimeout`；通过 runtime 函数字段注入测试替身，离线测试不得真实等待随机区间或 60/65 秒超时。
+- 生产默认使用 `utils.Sleep`、`time.Now`、`context.WithTimeout`、`eapi` 方法值和 `mediaStrict` 媒体采样；通过 runtime 函数字段注入时间、媒体采样、图片上传、动态发布和快照加载的测试替身，离线测试不得真实等待随机区间或 60/65 秒超时。
 - 所有业务错误包含操作名；传输错误使用 `%w`，业务 `Code` 与传输错误分开判断。
 - 对同一用户的动作串行执行，不为提速并发点赞、关注、发布、分享或播放。
 - API wrapper 不修改调用方请求中与默认值无关的字段，不记录 Cookie、token、签名或完整请求体。
@@ -165,11 +177,13 @@ type YunBeiOpts struct {
 }
 
 type YunBei struct {
-	root   *Root
-	cmd    *cobra.Command
-	opts   YunBeiOpts
-	l      *log.Logger
-	status bool
+	root     *Root
+	cmd      *cobra.Command
+	opts     YunBeiOpts
+	l        *log.Logger
+	status   bool
+	selected []yunBeiTaskID
+	image    os.FileInfo
 }
 ```
 
@@ -206,31 +220,21 @@ type yunBeiTaskSnapshot struct {
 	ID          yunBeiTaskID
 	MissionCode string
 	TaskID      int64
-	UserTaskID  int64
 	Name        string
-	Description string
 	Current     int64
 	Target      int64
 	Reward      int64
 	State       yunBeiTaskState
 	Conflicted  bool // 稳定键或状态源冲突，禁止后续 todo 覆盖为可执行
 	Claim       *yunBeiClaimRef
-	Action      *yunBeiActionRef
 }
 
 type yunBeiClaimRef struct {
-	Period      int64
-	UserTaskID  int64
-	DepositCode int64
-}
-
-type yunBeiActionRef struct {
-	TaskID     int64
-	SubAction  string
-	Type       string
-	CheckToken string
+	UserTaskID int64
 }
 ```
+
+快照模型不保存只写不读的展示/动作副本：V3 的 `Description`、顶层 `UserTaskID`、`Action` 以及 todo 的 `Period`/`DepositCode` 均直接从原始响应或 claim 请求构造时读取，避免快照状态与权威响应双份维护。
 
 `CheckToken` 只在请求边界使用，禁止进入普通日志、最终结果或格式化错误。任务进度的源字段必须由 Phase 0 为每个 `missionCode` 确认；不能把 `ProgressRate`、`Times`、`Value` 或 `CompletedPoint` 统一当成同一语义。
 
@@ -260,15 +264,30 @@ type yunBeiTaskDef struct {
 
 ```go
 type yunBeiRuntime struct {
-	uid           int64
-	round         int
-	attempted     map[yunBeiActionKey]struct{}
-	results       map[yunBeiTaskID]*yunBeiResult
-	compensations []yunBeiCompensation
-	eventIDs      []int64
-	sleep         func(context.Context, time.Duration, ...time.Duration) error
-	now           func() time.Time
-	withTimeout   func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	command        *YunBei
+	l              *log.Logger
+	weapi          *weapi.Api
+	eapi           *eapi.Api
+	uid            int64
+	vipType        int64
+	round          int
+	deleteEvents   bool
+	noteImage      string
+	noteTitle      string
+	noteMessage    string
+	mediaTimeout   time.Duration
+	attempted      map[yunBeiActionKey]struct{}
+	results        map[yunBeiTaskID]*yunBeiResult
+	compensations  []yunBeiCompensation
+	eventIDs       []int64
+	deleteEventIDs []int64
+	sleep          func(context.Context, time.Duration, ...time.Duration) error
+	fetchAudio     func(context.Context, time.Duration, string, int64) error
+	uploadImage    func(context.Context, string) (string, error)
+	publishEvent   func(context.Context, *eapi.EventPublishReq) (*eapi.EventPublishResp, error)
+	loadSnapshot   yunBeiTaskSnapshotLoader
+	now            func() time.Time
+	withTimeout    func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 }
 
 type yunBeiActionKey struct {
@@ -285,14 +304,16 @@ type yunBeiCompensation struct {
 }
 ```
 
-`attempted` 记录“任务 + 动作 + 目标”指纹，防止同一轮或后续轮次重复操作同一资源；它不阻止任务选择新的候选继续推进。生产构造函数必须填入三个时间 hook，测试可替换为立即返回、固定时间和手动控制的 timeout。补偿项只在“原状态为 false 且本次写操作由服务端返回成功”后追加。任务确认后立即恢复并标记 `Done`；重复恢复必须是幂等的。输出目标 ID 和动作，不输出评论正文、动态正文、昵称或 token。
+`attempted` 记录“任务 + 动作 + 目标”指纹，防止同一轮或后续轮次重复操作同一资源；它不阻止任务选择新的候选继续推进。生产构造函数必须填入时间、音频采样、图片上传（`e.EventUploadImage`）、动态发布（`e.EventPublish`）和快照加载 hooks；测试可替换为立即返回、固定时间和手动控制的 timeout。补偿项只在“原状态为 false 且本次写操作由服务端返回成功”后追加。任务确认后立即恢复并标记 `Done`；重复恢复必须是幂等的。输出目标 ID 和动作，不输出评论正文、动态正文、昵称或 token。
+
+`yunBeiTaskIdentities()` 直接从 `yunBeiRegistry` 的 `MissionCodes`/`TaskIDs` 派生稳定键映射，避免注册表与硬编码映射双份事实源；`yunBeiRegistry` 在 `init` 中初始化以规避处理器反向读取注册表造成的包初始化环。
 
 ### 3.5 API DTO Evolution
 
-`YunBeiTaskListV3` 的条目改为导出类型别名，保持原匿名结构的类型身份：
+`YunBeiTaskListV3` 的条目改为导出命名结构体（`YunBeiTaskListV3Item`、`YunBeiTaskExtInfo`、`YunBeiTaskPointDetail`）：
 
 ```go
-type YunBeiTaskListV3Item = struct {
+type YunBeiTaskListV3Item struct {
 	Completed        bool                   `json:"completed"`
 	CompletedPoint   int64                  `json:"completedPoint"`
 	ExtInfoMap       *YunBeiTaskExtInfo     `json:"extInfoMap"`
@@ -311,11 +332,11 @@ type YunBeiTaskListV3Item = struct {
 	// 其余现有展示字段原样保留
 }
 
-type YunBeiTaskExtInfo = struct {
+type YunBeiTaskExtInfo struct {
 	MissionCode string `json:"missionCode"`
 }
 
-type YunBeiTaskPointDetail = struct {
+type YunBeiTaskPointDetail struct {
 	ProgressRate     int64  `json:"progressRate"`
 	RewardExtendInfo string `json:"rewardExtendInfo"`
 	RewardId         int64  `json:"rewardId"`
@@ -331,9 +352,9 @@ type YunBeiTaskPointDetail = struct {
 }
 ```
 
-上例只表达命名方向，最终字段集合必须与现有结构逐项等价，不能在重构时丢弃字段。真实样本已确认 `subAction` 位于 V3 条目顶层，且当日 `newbie=null`、任务均位于 `normal.list`。`Newbie any` 仍不能作为所有日期的最终合同：G1 必须继续枚举服务端实际出现的其他非空 bucket，将共享任务字段复用为 `YunBeiTaskListV3Item`；遇到非空但未识别的 bucket 时，`status` 只显示安全摘要并正常返回，执行模式在任何对应阶段写请求前失败。
+上例只表达命名方向，最终字段集合必须与现有结构逐项等价，不能在重构时丢弃字段。真实样本已确认 `subAction` 位于 V3 条目顶层，且当日 `newbie=null`、任务均位于 `normal.list`。`Newbie any` 仍不能作为所有日期的最终合同：G1 必须继续枚举服务端实际出现的其他非空 bucket，将共享任务字段复用为 `YunBeiTaskListV3Item`；遇到非空但未识别的 bucket 时，`status` 只显示安全摘要并正常返回，执行模式在任何对应阶段写请求前失败。`YunBeiTaskListRespV3Data.UnmarshalJSON` 对顶层只解析一次 `map[string]json.RawMessage`，分别解码 `newbie`/`normal`，其余 bucket 用 `json.Compact` 归一化空白后按 `null`/`{}`/`[]` 语义判空；含内部空白的空容器不得误判为非空，非空 `newbie` 仍保留在 `UnknownBucket` 以维持执行门禁。
 
-真实 todo 样本未返回 `taskId/subAction/type/checkToken`，只确认了 `userTaskId/period/depositCode` 等展示和领奖字段；这些动作字段不得因 V3 存在同名字段而擅自加入 todo 顶层合同。`period/userTaskId/depositCode` 的 Phase 0 结论必须明确其合法范围：若三者严格为正，可用零值判缺失；只要任一字段允许合法零值，就改用指针或自定义 presence-aware 解码，不能混淆“字段缺失”与“显式为 0”。
+真实 todo 样本未返回 `taskId/subAction/type/checkToken`，只确认了 `userTaskId/period/depositCode` 等展示和领奖字段；这些动作字段不得因 V3 存在同名字段而擅自加入 todo 顶层合同。实测确认 `period=0` 合法（2026-10-30 特殊福利），`userTaskId<=0` 或 `depositCode<=0` 视为字段缺失/非法并拒绝写入；`period` 按服务端值原样发送。
 
 ### 3.6 Correlation Rules
 
@@ -361,24 +382,23 @@ type YunBeiTaskPointDetail = struct {
 
 ```text
 ncmctl yunbei status
+ncmctl yunbei
+ncmctl yunbei --delete
 ncmctl yunbei --task sign --task claim
 ncmctl yunbei --task reserve,listen-indie
 ncmctl yunbei --task publish-note --title "今日音乐" --message "..." --image ./cover.jpg
-ncmctl yunbei --all
-ncmctl yunbei --all --delete
 ```
 
 | Flag/参数 | 类型 | 默认值 | 契约 |
 | --- | --- | --- | --- |
 | `status` | 位置参数 | 无 | 唯一允许的位置参数；只读 |
-| `--task` | string slice | 空 | 可重复、可逗号分隔；去重后校验英文标识 |
-| `--all` | bool | false | 选择全部本地支持任务；与 `--task` 互斥 |
-| `--title` | string | 空 | 仅 publish-note/`--all` 有效；非空时 TrimSpace 后仍须非空 |
-| `--message` | string | 内置 25 字默认正文 | 仅 publish-note/`--all` 有效；非空时 TrimSpace 后至少 20 个 Unicode 字符（V3 `taskDescription`：「发布一条≥20字的图文笔记」） |
-| `--image` | string | 空 | 仅 publish-note/`--all` 有效；JPEG/PNG/GIF/WebP 常规文件，内容与扩展名一致，非空、非符号链接且不超过 20 MiB |
-| `--delete` | bool | false | 仅 publish-note/`--all` 有效；只删除本次成功创建且已确认的图文 |
+| `--task` | string slice | 空（全部注册任务） | 可重复、可逗号分隔；去重后校验英文标识；未提供时选择全部本地登记任务 |
+| `--title` | string | 空 | 仅选择 publish-note（含未传 `--task` 的全量执行）有效；非空时 TrimSpace 后仍须非空 |
+| `--message` | string | 内置 25 字默认正文 | 仅选择 publish-note（含全量执行）有效；非空时 TrimSpace 后至少 20 个 Unicode 字符（V3 `taskDescription`：「发布一条≥20字的图文笔记」） |
+| `--image` | string | 空 | 仅选择 publish-note（含全量执行）有效；JPEG/PNG/GIF/WebP 常规文件，内容与扩展名一致，非空、非符号链接且不超过 20 MiB |
+| `--delete` | bool | false | 仅选择 publish-note（含全量执行）有效；只删除本次成功创建且已确认的图文 |
 
-公开任务标识严格固定为 PRD 的十二项：`sign`、`claim`、`reserve`、`view-vip-center`、`like-comment`、`listen-indie`、`follow-artist`、`collect-song`、`like-song`、`publish-note`、`share-song`、`play-daily-recommend`。
+公开任务标识严格固定为 PRD 的十二项：`sign`、`claim`、`reserve`、`view-vip-center`、`like-comment`、`listen-indie`、`follow-artist`、`collect-song`、`like-song`、`publish-note`、`share-song`、`play-daily-recommend`。`yunbei --help` 必须列出每个任务标识及其行为说明（含当前因取证未闭环而跳过的任务），`--task` 的 flag usage 必须包含全部合法标识。
 
 任务去重保留第一次出现，但执行顺序始终由注册表阶段决定，不受参数顺序影响。
 
@@ -386,10 +406,9 @@ ncmctl yunbei --all --delete
 
 | Flag | 默认值 | 契约 |
 | --- | --- | --- |
-| `--yunbei` | false | 注册云贝作业 |
+| `--yunbei` | false | 注册云贝作业；未指定 `--yunbei.task` 时执行全部任务 |
 | `--yunbei.cron` | `0 12 * * *` | `cron.ParseStandard` 五段式表达式 |
-| `--yunbei.task` | 空 | 与直接命令 `--task` 相同 |
-| `--yunbei.all` | false | 与直接命令 `--all` 相同 |
+| `--yunbei.task` | 空 | 与直接命令 `--task` 相同；空表示全部任务 |
 | `--yunbei.title` | 空 | 复制到 `YunBeiOpts.Title` |
 | `--yunbei.message` | 空 | 复制到 `YunBeiOpts.Message` |
 | `--yunbei.image` | 空 | 复制到 `YunBeiOpts.Image` |
@@ -397,10 +416,10 @@ ncmctl yunbei --all --delete
 
 规则：
 
-- `--yunbei` 必须选择 `--yunbei.task` 或 `--yunbei.all`。
+- `--yunbei` 可直接使用，未提供 `--yunbei.task` 时默认选择全部注册任务。
 - 任一 `--yunbei.*` 非默认参数被显式提供时，必须同时有 `--yunbei` 或 `--runAll`，防止静默忽略。
-- `--runAll` 默认且无条件包含 yunbei，并隐式设置 `All=true`；这是用户确认的兼容语义，不要求额外传 `--yunbei`。
-- `--runAll --yunbei.all` 允许，视为同义重复；同时显式提供 `--yunbei.task` 快速失败。显式传 `--yunbei=false` 或 `--yunbei.all=false` 不能关闭 runAll 中的云贝作业，应以范围冲突快速失败。
+- `--runAll` 默认且无条件包含 yunbei（全量任务）；这是用户确认的兼容语义，不要求额外传 `--yunbei`。
+- `--runAll` 同时显式提供 `--yunbei.task` 时快速失败；显式传 `--yunbei=false` 不能关闭 runAll 中的云贝作业，应以范围冲突快速失败。
 - 调度器创建新的 `YunBei`，完整复制 options，并调用同一 `validate`/`execute` 路径。
 - `--yunbei.cron` 继续由现有 `--location` 指定的 IANA 时区解释，不新增云贝专用时区。
 - `Task.validate` 在创建登录 Client 前调用纯函数 `validateYunBeiOpts`；cron 每次触发仍重新校验易变化的本地图片。复制 `Tasks` 时使用 `slices.Clone`，避免父/子命令共享 backing array。
@@ -531,7 +550,7 @@ ncmctl yunbei --all --delete
 
 ### 4.6 Breaking Changes
 
-无 CLI 语法破坏。`task --runAll` 增加一个高副作用作业；用户已确认这是 `runAll` 的兼容扩展，默认启用且不增加交互确认。升级说明、help 和服务启动摘要仍必须醒目标注公开发布、互动、流量与可能超过 45 分钟的运行时间。
+无 CLI 语法破坏（相对已发布功能）。`task --runAll` 增加一个高副作用作业；用户已确认这是 `runAll` 的兼容扩展，默认启用且不增加交互确认。`--all` / `--yunbei.all` 已移除，`ncmctl yunbei` 与 `task --yunbei` 默认改为执行全部注册任务；升级说明、help 和服务启动摘要仍必须醒目标注公开发布、互动、流量与可能超过 45 分钟的运行时间。
 
 API DTO 仅允许增量字段或类型别名重构。若 Phase 0 发现必须改变既有字段类型，应单独记录兼容性决策并增加旧 JSON 样本回归测试，不能在本功能中静默完成。
 
@@ -544,11 +563,11 @@ API DTO 仅允许增量字段或类型别名重构。若 Phase 0 发现必须改
 所有校验在 `api.NewClient` 和任何账号请求之前完成：
 
 1. 位置参数只能为空或单个字面量 `status`。
-2. 执行模式必须有非空有效的 `--task` 或 `--all`。
-3. `--task` 和 `--all` 互斥；空白、未知标识直接报错。
-4. `status` 与 `--task/--all/--title/--message/--image/--delete` 的显式使用互斥；用 Cobra `Flag.Changed` 识别显式的零值 flag。
-5. publish 参数仅在选择 `publish-note` 或 `--all` 时有效。
-6. `validateNoteContent` 校验 title/message/image 的基础规则，正文下限由调用方按任务传入（`messageMin`）：云贝图文笔记为 20（服务端 `taskDescription` 要求「≥20字」），每日推歌与乐迷团维持 10；`validateYunBeiImage` 再要求本地图片为内容与扩展名一致的 JPEG/PNG/GIF/WebP 且大小 `<= 20 MiB`。message 使用 `utf8.RuneCountInString`。
+2. 执行模式未提供有效 `--task` 时默认选择全部注册任务；空白、未知标识直接报错。
+3. 不再提供 `--all` / `--yunbei.all`；`--task` 仅用于收窄默认的全量选择。
+4. `status` 与 `--task/--title/--message/--image/--delete` 的显式使用互斥；用 Cobra `Flag.Changed` 识别显式的零值 flag。
+5. publish 参数仅在选择了 `publish-note`（含未传 `--task` 的默认全量选择）时有效。
+6. `validateNoteContent` 校验 title/message 的基础规则，正文下限由调用方按任务传入（`messageMin`）：云贝图文笔记为 20（服务端 `taskDescription` 要求「≥20字」），每日推歌与乐迷团维持 10；`validateYunBeiImage` 通过一次 `Lstat` + `validateLocalImageInfo` 校验本地图片为非符号链接、非空常规文件且内容与扩展名一致的 JPEG/PNG/GIF/WebP 并限制大小 `<= 20 MiB`（`validateYunBeiOpts` 不再经 `validateNoteContent` 重复校验图片）。message 使用 `utf8.RuneCountInString`。
 7. 调度模式先完成选择、选项和所有 cron 校验，再创建 cron、客户端或注册任何 job。
 8. cron 每次执行前重新检查本地图片仍是同一个非符号链接、非空、`<= 20 MiB` 的常规文件；启动后文件被替换时本轮失败且不发账号写请求。
 
@@ -577,7 +596,7 @@ API DTO 仅允许增量字段或类型别名重构。若 Phase 0 发现必须改
 | Account | sign → reserve | 只在被选择时执行；使用各自 query plan，不依赖常规任务出现 |
 | Fast | view-vip-center → like-comment → follow-artist → collect-song → like-song → publish-note → share-song | 服务端存在、未完成且已选择；互动确认后立即恢复，图文按 `--delete` 立即删除 |
 | Slow | listen-indie → play-daily-recommend | 快任务完成一轮后执行 |
-| Claim | claim | 仅显式选择 claim 或 `--all` |
+| Claim | claim | 仅选择了 claim（显式或默认全量） |
 | Cleanup | pending delete intents → remaining compensations | 只处理异常、取消或即时清理失败后仍未完成的项目 |
 
 单个动作失败继续其他已具备可信状态的选择项。登录失效立即终止；某个权威状态源或关联失败时，只终止依赖该状态源的阶段，已经完成的独立 sign/reserve 结果保留并参与最终汇总。写后权威刷新失败是否升级为停止所有后续写入，按第 6 章错误合同处理。
@@ -619,10 +638,10 @@ else:
 任务领奖：
 
 1. 只遍历 todo 中明确 completed 且尚待领取的记录。
-2. `period/userTaskId/depositCode` 全部直接使用服务端值；任一缺失则该项失败，不构造默认值。
-3. 单项失败继续下一项，最终聚合为非零。
+2. `period/userTaskId/depositCode` 全部直接使用服务端值；`period` 允许合法零值（2026-10-30 实测特殊福利），`userTaskId<=0` 或 `depositCode<=0` 视为缺失/非法并拒绝该项，不构造默认值。
+3. 单项失败继续下一项，最终聚合为非零；但出现登录失效（`Code=301`）时立即停止后续领取，避免在失效会话上继续写请求。
 4. 重复 `userTaskId` 的记录全部拒绝，不选择其中任意一条猜测领取。
-5. 每次成功后刷新状态；下一项写入前必须仍在最新 todo 中唯一存在且处于待领取状态，未确认移除当前待领取状态时标 unconfirmed。
+5. 每次成功后刷新状态；下一项写入前必须仍在最新 todo 中唯一存在且处于待领取状态，未确认移除当前待领取状态时标 unconfirmed。领取后刷新进度/待办失败或未确认时立即停止后续领取，不得使用陈旧进度继续写入。
 6. 同次运行的常规任务若为 unconfirmed/failed/unsupported，必须通过最新 V3/todo 关联阻止对应奖励；无法确认归属的待领奖项也不在该不安全组合中写入，其他已确认独立任务继续领取。
 
 新命令可以复用请求 DTO，但不得直接调用当前 `yunbeiClaim` 后假定其错误和刷新语义满足本 SPEC。现有 `sign` 的请求顺序、输出和“部分错误只记录”行为保持不变。
@@ -640,7 +659,7 @@ else:
 
 1. 只在 V3 稳定 `taskId=6758460` 当日出现且未完成时执行。
 2. 按官方 H5 合同通过 `utils.Sleep` 等待 10 秒，再向 `interface.music.163.com` 调用 WEAPI `YunBeiVIPCenterTaskExternal(type=1)`。
-3. 分别检查 transport error、外层 `Code=200` 和包裹内 `Data=true`；不调用旧 `YunbeiClickTask`，也不构造 `subAction/type/checkToken`。
+3. 分别检查 transport error、外层 `Code=200`、内层 `Data.Code=200` 和 `Data.Data=true`；错误信息同时包含外层与内层 `code/message`。不调用旧 `YunbeiClickTask`，也不构造 `subAction/type/checkToken`。成功输出使用 `yunBeiVIPCenterViewTime` 常量而不是硬编码秒数。
 4. 刷新同一稳定任务键。只有进度增长或完成才报告成功；否则标 unconfirmed，本次运行不重复上报。
 
 ### 5.8 Reversible Interaction Tasks
@@ -665,17 +684,17 @@ else:
 
 ### 5.9 Listen Indie
 
-1. 调用 `distribution/list` 读取当天 `times/amount/singleAmount`，并与 V3 单明细进度交叉校验；目标只接受 `1..10`。
-2. 从 `distribution/recommend/song` 按当前 `times` 分批读取未完成歌曲，获取标准音质播放地址并做受限音频读取；播放器返回无端口的网易 CDN HTTP 地址时，初始请求先升级为 HTTPS。
-3. 每首通过 `utils.Sleep` 真实等待 30 秒，随后调用 `distribution/create`，`yunbeiAmount` 必须原样使用当前 status 的 `singleAmount`。
-4. create 后立即刷新 distribution status，只有 `times` 严格增长才继续；同时刷新 V3，达到目标立即停止。
+1. 调用 `distribution/list` 读取当天 `times/amount/singleAmount`，并与 V3 单明细进度交叉校验；目标只接受 `1..10`。`times` 仅用于选曲与单调性校验，禁止写回或抬高 V3 快照的 `Current`，任务进度与完成状态只以刷新后的 V3/todo 为准。
+2. 从 `distribution/recommend/song` 按当前 `times` 分批读取未完成歌曲，获取标准音质播放地址并做受限音频读取；播放器返回无端口的网易 CDN HTTP 地址时，初始请求先升级为 HTTPS。单曲取地址/音频采样失败或无播放地址时记录错误并跳过该曲继续后续候选，不占用该曲的 create 指纹；全部候选都不可用时返回汇总错误。
+3. 每首通过 `utils.Sleep` 真实等待 30 秒，随后在 `distribution/create` 写请求前登记动作指纹并调用创建，`yunbeiAmount` 必须原样使用当前 status 的 `singleAmount`。
+4. create 后立即刷新 distribution status，只有 `times` 严格增长才视作分销计数确认；同时刷新 V3/todo 更新权威快照，达到目标或服务端完成立即停止。V3 未推进时不得伪造“进度已确认”，交由编排层标 unconfirmed。
 5. 不发送官方 H5 未使用的 `TrialsongListen`，不写固定 `150`，也不从 V3 奖励展示值反推单次 amount。
 6. 所有等待响应取消；同一歌曲的 create 指纹在一次运行中最多执行一次。
 
 ### 5.10 Publish Note
 
 1. 从任务上下文或每日推荐选取歌曲；候选必须有有效 ID、名称和封面。
-2. `--image` 优先，否则调用命令内的 `downloadYunBeiMediaToTemp` 下载封面；它沿用 `downloadImageToTemp` 的流式、`limit+1` 和临时文件清理模式，同时执行第 7.2 节的每跳 URL/IP 校验。大小限制使用 `dailySongCoverLimit`，所有路径 defer cleanup。
+2. `--image` 优先，否则调用共享 `downloadMediaToTemp(ctx, mediaStrict, ...)` 下载封面；它沿用流式、`limit+1` 和临时文件清理模式，并按 `mediaStrict` 策略执行第 7.2 节的每跳 URL/IP 校验。大小限制使用 `dailySongCoverLimit`，所有路径 defer cleanup。
 3. 标题/正文优先使用用户值，否则生成包含歌曲信息且正文不少于 20 个 Unicode 字符的自然文本（服务端按「≥20字」判定该任务是否达成）。
 4. `EventUploadImage` 后构造带图片元数据的 `EventPublishReq(type=noresource)`，成功必须得到正 event ID。
 5. 记录 event ID 后刷新任务；不论是否确认，本次运行都不重复发布。
@@ -705,7 +724,7 @@ CLI 不声称完成真实社交平台交互；它只报告云贝中心是否确�
 6. 每首结束刷新任务状态；完成立即停止，未完成继续下一首。
 7. 响应体在每次迭代内关闭，不在循环中累积 defer。
 
-命令内 `fetchYunBeiAudioSample` 沿用 `fetchAudioSample` 的 Range、限量读取和及时关闭模式，并增加第 7.2 节的每跳 URL/IP 校验。播放载荷复用仓库已有固定样本，但等待时长必须来自 V3 剩余秒数，不能复用 fansgroup 的 3～5 秒模拟值。
+共享 `fetchMediaAudioSample(ctx, mediaStrict, ...)` 沿用 Range、限量读取和及时关闭模式，并按 `mediaStrict` 策略执行第 7.2 节的每跳 URL/IP 校验。播放载荷复用仓库已有固定样本，但等待时长必须来自 V3 剩余秒数，不能复用 fansgroup 的 3～5 秒模拟值。
 
 ### 5.13 Cancellation and Compensation
 
@@ -716,7 +735,7 @@ CLI 不声称完成真实社交平台交互；它只报告云贝中心是否确�
 1. 停止新的任务动作，关闭当前图片/音频响应体。
 2. 使用 `context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)` 创建独立有界清理 context。
 3. 先执行已经确认且用户要求的 pending delete intents，再按写入逆序恢复未完成补偿；每项都记录结果。
-4. 在同一清理 context 内关闭 API Client，保证补偿早于 Cookie/XEAPI 持久化关闭。
+4. `run` 完成清理与汇总返回后，由 `execute` 的 defer 在同一有界 context 内关闭 API Client，保证补偿早于 Cookie/XEAPI 持久化关闭。
 5. 清理超时和恢复失败进入最终非零结果；API Client 关闭错误沿用 `closeAPIClient` 的现有契约记录日志，不额外改变命令结果。
 
 `cleanupTimeout` 固定为 60 秒。该总预算覆盖全部网络补偿，不为每项重新获得 60 秒；超时后输出仍未恢复的目标 ID。
@@ -752,11 +771,12 @@ any running state + cancellation ------------> cleanup -> failed(exit nonzero)
 | 类别 | 条件 | 是否继续 | 退出 |
 | --- | --- | --- | --- |
 | 参数错误 | flag/位置参数/文件/cron 不合法 | 否；请求前失败 | 非零 |
-| 登录错误 | transport、`Code!=200`、`Account=nil`、`Profile=nil` 或 `Profile.UserId<=0` | 否 | 非零 |
+| 登录错误 | transport、`Code!=200`、`Account=nil`、`Profile=nil`、`Profile.UserId<=0` 或执行中途业务码 `301`（包装 `errYunBeiSessionExpired`） | 否；账号/常规/领奖阶段与处理器循环立即终止后续写入，保留已产生补偿的清理 | 非零 |
 | 选择项状态源错误 | 当前阶段所需查询失败或关联冲突 | 停止依赖该状态源的阶段；不阻断已先执行的独立 sign/reserve | 非零 |
 | 今日不可用 | 已选择任务未出现在服务端 | 是 | 正常 skipped |
 | 已完成/已领取 | 幂等状态 | 是 | 正常 skipped |
-| 接口未对齐 | 已知处理器的协议门禁未关闭 | 是，执行其他任务 | 非零 failed |
+| 接口未对齐（`unsupported`） | 已知处理器的协议门禁未关闭（如 share-song） | 是，执行其他任务 | 非零 failed |
+| 取证未闭环（`EvidenceGap`） | 处理器取证未闭环，编排层在调用处理器前跳过（如 play-daily-recommend） | 是 | 正常 skipped |
 | 动作失败 | transport 或业务状态失败 | 是 | 非零 failed |
 | 未确认 | 动作成功但状态无预期变化 | 是，不领奖 | 非零 partial |
 | 领奖失败/未确认 | 某项领取错误或刷新未确认 | 是 | 非零 partial |
@@ -801,13 +821,14 @@ any running state + cancellation ------------> cleanup -> failed(exit nonzero)
 ### 7.3 Sensitive Data
 
 - `checkToken`、Cookie、CSRF、XEAPI session、签名和密文不得进入 info/error 日志；reserve info、NOS token/上传和动态发布使用请求级日志抑制，避免 `--debug` 记录解密后的 token、敏感请求头或动态正文。
+- 遗留风险（当前未实施）：请求级日志抑制尚未实现；开启 `--debug` 时 `api.go` 会打印解密后响应明文（含 reserve `checkToken`），resty debug 会打印请求头（含 Cookie）与响应体。用户文档已警告该风险，后续需在 api 层补充日志抑制或脱敏，见 11.2。
 - Debug 日志也只记录 endpoint 操作名、非敏感 ID、状态和耗时。
 - `task` 的 debug 启动日志只记录作业选择与时区，不格式化包含 title/message/image 的完整 options。
 - 评论输出不包含正文和用户资料；恢复失败只输出资源 ID 与动作。
 
 ### 7.4 Account Risk
 
-- `--all` 开始前明确列出发布、点赞、关注、收藏、红心、站外分享和长时播放。
+- 未传 `--task` 的全量执行开始前明确列出发布、点赞、关注、收藏、红心、站外分享和长时播放。
 - 不提供跳过服务端确认、伪造时长、固定第三方对象或绕过验证码/反作弊的参数。
 - 自动恢复只能减少持久状态变化，不能承诺消除风控记录。
 
@@ -844,7 +865,8 @@ any running state + cancellation ------------> cleanup -> failed(exit nonzero)
 
 ### 9.1 Pure Unit Tests
 
-- `--task` 重复、逗号混合、稳定去重、未知/空值、与 `--all` 冲突。
+- `--task` 重复、逗号混合、稳定去重、未知/空值；未传 `--task` 默认选择全部注册任务；`--all` 参数不存在。
+- `yunbei --help` 与 `--task` flag usage 列出全部合法任务标识及行为说明。
 - `status` 与所有写 flags 的显式互斥，包括 `--delete=false`。
 - publish 参数适用范围、Unicode 长度、图片目录/空文件/符号链接、伪图片、扩展名不匹配、恰好 20 MiB 和超过 20 MiB。
 - 媒体 URL 校验覆盖白名单初始 HTTP 升级、非 NetEase HTTP 拒绝、重定向超过 5 次、HTTPS 降级、loopback/private/link-local/multicast IP 和合法 NetEase CDN。
@@ -861,7 +883,8 @@ any running state + cancellation ------------> cleanup -> failed(exit nonzero)
 - WEAPI/EAPI URL、crypto mode、请求 JSON 字段与字符串/数字类型。
 - `EventUploadImage` 的 NOS 步骤使用 PUT，普通业务 wrapper 使用各自已确认的方法；测试不把所有请求硬编码为 POST。
 - V3/todo DTO 对完整、缺字段、未知附加字段和畸形响应的解析。
-- V3 的 Normal/Newbie 等所有已确认 bucket 均进入完整列表；非空未知 bucket 在执行模式 fail closed。
+- V3 的 Normal/Newbie 等所有已确认 bucket 均进入完整列表；非空未知 bucket 在执行模式 fail closed；含内部空白的空对象/空数组（如 `{ }`）按空处理，非空 `newbie` 保留在 `UnknownBucket`。
+- `PlaylistDetail` 在 `CryptoModeAPI` 模式下通过 query 发送 `id/n/s`，缺省 `n=100000`、`s=8`。
 - 领取三元组覆盖字段缺失、显式 0、最大值和合法范围；需要时验证 presence-aware 解码。
 - transport error 与 `Code != 200` 分开传播。
 - `checkToken` 不出现在格式化错误和日志捕获中。
@@ -875,22 +898,25 @@ any running state + cancellation ------------> cleanup -> failed(exit nonzero)
 - `--task sign` 的路径白名单只包含登录、签到和连签接口；即使 balance/V3/todo/reserve fake 被配置为失败也不调用、不阻断。组合任务验证 sign 先完成，随后常规快照失败时整体返回非零。
 - 只执行用户选择且服务端 pending 的任务；未出现任务不写入。
 - 单任务失败后继续；最终 `errors.Join` 包含全部失败。
-- 动作 Code=200 但刷新不变 -> unconfirmed、零领奖、非零退出。
+- 动作 Code=200 但刷新不变 -> unconfirmed、零领奖、非零退出；`listen-indie` 分销 `times` 增长但 V3 未推进时不得打印“进度已确认”或伪造 V3 `Current`，单曲无播放地址/采样失败跳过该曲并继续后续候选。
+- 登录失效（`Code=301`）在 account 阶段、常规任务或 claim 循环中出现后，立即停止后续阶段与剩余领奖写请求。
+- 签到领取后刷新进度失败或刷新结果显示未确认时，立即停止后续连签领奖，不使用陈旧进度继续写入；重新分类刷新后的非法状态只报告一次错误。
+- `like-comment` 单个候选评论接口失败时记录错误并继续后续歌曲，全部失败才返回汇总错误。
 - 刷新有进度 -> 下一轮；无进度提前停；永不超过 3 轮。
 - 原状态为 true 的互动目标完全不写；原状态为 false 时写入、确认、逆序恢复。
 - 发布成功只调用一次；默认不删，`--delete` 只删本次 ID；未确认不重复发布。
 - context 取消停止新请求、关闭 body、执行补偿并返回 context error。
 - 对注册表中的每个任务做表驱动覆盖：今日未出现、已完成、成功完成、业务失败、状态未确认、取消；有临时状态的任务另覆盖恢复失败，其他任务明确标记为不适用而不是省略。
-- `--all` 捕获输出和 fake transport 时序，断言公开发布、点赞、关注、收藏、红心、站外分享和长时播放摘要全部出现在首个写请求之前。
+- 默认全量执行捕获输出和 fake transport 时序，断言公开发布、点赞、关注、收藏、红心、站外分享和长时播放摘要全部出现在首个写请求之前。
 - 恢复失败捕获输出，断言包含目标 ID 和恢复动作，但不包含评论正文、动态正文或 token。
 - 音乐人身份覆盖非音乐人、当前 UID/artist ID 正常映射、UID 不匹配、缺少 artist ID 和查询失败；后三者不得开始播放。
 - 异步任务状态在第 2/3 次只读观察才更新时可确认；观察期间物理写请求始终只有一次，取消立即结束观察。
 
 ### 9.4 Scheduler Tests
 
-- `--yunbei` 缺 task/all、非法 cron、runAll 与 yunbei.task/显式 false 冲突均在创建登录 Client 和注册 job 前失败。
-- 父命令首次校验通过后替换/删除 `--yunbei.image`，cron 触发时必须重新校验并在任何账号写请求前失败。
-- 单选 yunbei 只注册一个作业；`--runAll` 默认选择六项且 YunBei opts 为 All，无需额外 selector。
+- `--yunbei` 无 `--yunbei.task` 时默认全部任务；非法 cron、runAll 与 yunbei.task/显式 `--yunbei=false` 冲突均在创建登录 Client 和注册 job 前失败。
+- 父命令首次校验通过后替换/删除 `--yunbei.image`，cron 触发时必须重新校验并在任何账号写请求前失败（测试直接断言 `execute` 返回 `image changed after initial validation`，不能只断言不 panic）。
+- 单选 yunbei 只注册一个作业；未指定 task 时与 `--runAll` 一样默认注册全部云贝任务，无需额外 selector。
 - `task --runAll` 的 help 和启动摘要明确包含公开图文、互动、网络流量及可能超过 45 分钟；摘要在 `job.Start` 前输出。
 - 完整复制 task/title/message/image/delete options；修改子命令 Tasks 不得改变父命令 slice。
 - gate 测试注入立即/手动等待：首次失败后最多重试 3 次；中途释放会执行；始终占用则只提示、跳过且不注册补跑；下一正常周期仍可执行。
@@ -903,7 +929,7 @@ any running state + cancellation ------------> cleanup -> failed(exit nonzero)
 
 | AC | 主要测试 | 类型 |
 | --- | --- | --- |
-| AC-001 | 无选择时网络调用计数为 0 | unit/orchestration |
+| AC-001 | 默认全量执行：未传 `--task` 时选择全部注册任务，首个写请求前输出副作用清单 | unit/orchestration |
 | AC-002 | status 路径白名单 + 输出字段 | orchestration |
 | AC-003 | 仅 view handler，刷新确认 | orchestration |
 | AC-004 | 注册表阶段顺序 + 多任务失败聚合 | orchestration |
@@ -919,7 +945,7 @@ any running state + cancellation ------------> cleanup -> failed(exit nonzero)
 | AC-014 | 一个任务失败后其他任务仍运行 | orchestration |
 | AC-015 | 未知 missionCode 展示/跳过且无处理器调用 | unit/orchestration |
 | AC-016 | yunbei 单选、默认 cron 12:00、options 复制 | scheduler |
-| AC-017 | runAll 默认六项、yunbei All=true、风险帮助/启动文本 | scheduler/help |
+| AC-017 | runAll 默认六项、yunbei 默认全量任务、风险帮助/启动文本 | scheduler/help |
 | AC-018 | sign/yunbei gate 重试、最终提示和下一正常周期恢复 | scheduler/race |
 
 ### 9.6 PRD Coverage Mapping
@@ -968,7 +994,7 @@ git diff --check
 | Phase 6 | task 默认六项集成、共享 gate 三次重试、停机 cancel/wait | AC-016～018 和确定性并发测试通过 |
 | Phase 7 | README/usage/User Skill、构建 help 对照、全量离线回归 | 第 9.7 节全部通过 |
 
-剩余 Phase 0 门禁未关闭前，不得发布声称所有日期、所有任务均可执行的 `yunbei --all`；无法稳定关联的任务必须只展示并安全跳过。
+剩余 Phase 0 门禁未关闭前，不得发布声称所有日期、所有任务均可执行的默认全量 `ncmctl yunbei`；无法稳定关联的任务必须只展示并安全跳过。
 
 ### 10.2 Issue Mapping
 
@@ -1016,20 +1042,21 @@ git diff --check
 | `task --runAll` 时长显著增加 | 其他 cron 触发重叠 | sign/yunbei gate 有界重试后跳过本次、不补跑；帮助说明可能超过 45 分钟 |
 | 当前 API Client 跳过 TLS 证书校验 | 会话存在中间人风险 | 本功能不复制到辅助客户端；作为现有缺陷单独修复，不在此任务扩大范围 |
 | 上游风控 | 奖励停发或账号限制 | 显式选择、串行、真实等待、无固定目标、服务端确认；不承诺规避风控 |
+| `--debug` 敏感信息落盘（遗留） | debug 日志可能记录 Cookie、解密后响应及 reserve `checkToken` | 用户文档已警告仅诊断使用；后续在 api 层实现请求级日志抑制/脱敏后移除本风险 |
 
 ### 11.3 Confirmed Product Decisions
 
-- `task --runAll` 默认包含完整 yunbei 作业并设置 `All=true`，保持“全部任务”向前兼容语义；不要求额外 selector 或交互确认。
+- `task --runAll` 与 `task --yunbei` 默认包含完整 yunbei 作业（全部任务），保持“全部任务”向前兼容语义；不要求额外 selector 或交互确认。
 - 点赞、关注、收藏和红心在各自任务确认后立即恢复；`--delete` 图文在发布任务确认后立即删除，不等待其他慢任务或领奖。
 - sign/yunbei gate 首次竞争失败后每 30 秒重试，最多重试 3 次；仍被占用时明确提示并跳过当前触发，不创建补跑。
 - `--task sign` 只依赖登录、签到和连签接口；余额、reserve、V3 或 todo 故障不阻断。组合执行也先完成 sign，再加载其他任务状态。
 
 ### 11.4 Assumptions
 
-- `--all` 表示全部十二个本地已支持标识，不包含未来未知服务端任务；未知任务展示但不使 `--all` 单独失败。
-- 一次性 `yunbei --all` 和调度 `task --runAll` 都不增加交互式确认提示，以保持脚本和 cron 可用；风险通过 help、升级说明和执行/启动摘要明确展示。
+- 未传 `--task` 表示全部十二个本地已支持标识，不包含未来未知服务端任务；未知任务展示但不使默认全量执行单独失败。
+- 一次性 `ncmctl yunbei`（默认全量）和调度 `task --runAll` / `task --yunbei` 都不增加交互式确认提示，以保持脚本和 cron 可用；风险通过 help、升级说明和执行/启动摘要明确展示。
 - sign/yunbei gate 不规定优先级；任一方在重试期间取得锁即可执行。
-- `--runAll --yunbei.all` 允许；`--runAll --yunbei.task` 及显式 false 覆盖因范围冲突失败。
+- `--runAll --yunbei.task` 及显式 `--yunbei=false` 覆盖因范围冲突失败。
 - 清理总预算为 60 秒；若后续取证证明单次上游超时需要更长预算，应在实现前修订该常量和测试，不从配置隐式推导。
 - SPEC 保存为与 PRD 同编号的 `docs/spec/spec-004-yunbei.md`。
 

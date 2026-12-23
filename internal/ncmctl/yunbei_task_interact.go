@@ -31,7 +31,7 @@ func (runtime *yunBeiRuntime) loadComments(ctx context.Context, threadID string,
 	}
 
 	if reply.Code != 200 {
-		return nil, fmt.Errorf("Comments(%s): code=%d", threadID, reply.Code)
+		return nil, yunBeiReplyError(reply.Code, fmt.Errorf("Comments(%s): code=%d", threadID, reply.Code))
 	}
 	return reply, nil
 }
@@ -46,7 +46,7 @@ func (runtime *yunBeiRuntime) restoreComment(ctx context.Context, threadID strin
 	}
 
 	if reply.Code != 200 {
-		return fmt.Errorf("CommentUnlike(%d): code=%d message=%q", commentID, reply.Code, reply.Message)
+		return yunBeiReplyError(reply.Code, fmt.Errorf("CommentUnlike(%d): code=%d message=%q", commentID, reply.Code, reply.Message))
 	}
 
 	return runtime.pollRestore(ctx, "comment restore", func(ctx context.Context) (bool, error) {
@@ -76,10 +76,13 @@ func runYunBeiLikeComment(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 	}
 
 	if recommend.Code != 200 {
-		return fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message)
+		return yunBeiReplyError(recommend.Code, fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message))
 	}
 
-	var actions int
+	var (
+		actions int
+		lastErr error
+	)
 
 	for songIndex := range recommend.Data.DailySongs {
 		song := &recommend.Data.DailySongs[songIndex]
@@ -91,7 +94,13 @@ func runYunBeiLikeComment(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 
 		comments, err := runtime.loadComments(ctx, threadID, 0)
 		if err != nil {
-			return err
+			if ctx.Err() != nil || errors.Is(err, errYunBeiSessionExpired) {
+				return err
+			}
+
+			runtime.l.Debugf("[yunbei] like-comment song %d comments: %v", song.Id, err)
+			lastErr = err
+			continue
 		}
 
 		for commentIndex := range comments.Comments {
@@ -118,7 +127,7 @@ func runYunBeiLikeComment(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 			}
 
 			if liked.Code != 200 {
-				return fmt.Errorf("CommentLike(%d): code=%d message=%q", comment.CommentId, liked.Code, liked.Message)
+				return yunBeiReplyError(liked.Code, fmt.Errorf("CommentLike(%d): code=%d message=%q", comment.CommentId, liked.Code, liked.Message))
 			}
 
 			commentID := comment.CommentId
@@ -157,6 +166,10 @@ func runYunBeiLikeComment(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 	}
 
 	if actions == 0 && !runtime.attemptedTask(yunBeiLikeComment) {
+		if lastErr != nil {
+			return lastErr
+		}
+
 		snapshot.State = yunBeiUnavailable
 	}
 	return nil
@@ -184,7 +197,7 @@ func (runtime *yunBeiRuntime) loadPlaylistDetail(ctx context.Context, playlistID
 	}
 
 	if reply.Code != 200 {
-		return nil, fmt.Errorf("PlaylistDetail(%d): code=%d", playlistID, reply.Code)
+		return nil, yunBeiReplyError(reply.Code, fmt.Errorf("PlaylistDetail(%d): code=%d", playlistID, reply.Code))
 	}
 
 	if reply.Playlist.TrackCount < 0 || reply.Playlist.TrackCount > int64(len(reply.Playlist.TrackIds)) {
@@ -210,7 +223,7 @@ func (runtime *yunBeiRuntime) restorePlaylistSong(ctx context.Context, playlistI
 	}
 
 	if reply.Code != 200 {
-		return fmt.Errorf("PlaylistAddOrDel(del,%d,%d): code=%d message=%q", playlistID, songID, reply.Code, reply.Message)
+		return yunBeiReplyError(reply.Code, fmt.Errorf("PlaylistAddOrDel(del,%d,%d): code=%d message=%q", playlistID, songID, reply.Code, reply.Message))
 	}
 
 	return runtime.pollRestore(ctx, "playlist restore", func(ctx context.Context) (bool, error) {
@@ -236,7 +249,7 @@ func runYunBeiCollectSong(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 	}
 
 	if playlists.Code != 200 {
-		return fmt.Errorf("playlist: code=%d message=%q", playlists.Code, playlists.Message)
+		return yunBeiReplyError(playlists.Code, fmt.Errorf("playlist: code=%d message=%q", playlists.Code, playlists.Message))
 	}
 
 	recommend, err := runtime.weapi.RecommendSongs(ctx, &weapi.RecommendSongsReq{})
@@ -245,7 +258,7 @@ func runYunBeiCollectSong(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 	}
 
 	if recommend.Code != 200 {
-		return fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message)
+		return yunBeiReplyError(recommend.Code, fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message))
 	}
 
 	var (
@@ -269,6 +282,10 @@ func runYunBeiCollectSong(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+
+			if errors.Is(err, errYunBeiSessionExpired) {
+				return err
 			}
 
 			runtime.l.Debugf("[yunbei] collect-song playlist %d detail: %v", playlist.Id, err)
@@ -312,13 +329,13 @@ func runYunBeiCollectSong(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 			}
 
 			if added.Code != 200 {
-				return fmt.Errorf(
+				return yunBeiReplyError(added.Code, fmt.Errorf(
 					"PlaylistAddOrDel(add,%d,%d): code=%d message=%q",
 					playlist.Id,
 					song.Id,
 					added.Code,
 					added.Message,
-				)
+				))
 			}
 
 			playlistID, songID := playlist.Id, song.Id
@@ -379,7 +396,7 @@ func (runtime *yunBeiRuntime) loadHotArtists(ctx context.Context) (*eapi.ArtistH
 	}
 
 	if reply.Code != 200 {
-		return nil, fmt.Errorf("ArtistHot: code=%d", reply.Code)
+		return nil, yunBeiReplyError(reply.Code, fmt.Errorf("ArtistHot: code=%d", reply.Code))
 	}
 	return reply, nil
 }
@@ -398,7 +415,7 @@ func (runtime *yunBeiRuntime) artistFollowed(ctx context.Context, artistID int64
 		}
 
 		if subscriptions.Code != 200 {
-			return false, fmt.Errorf("ArtistSublist: code=%d message=%q", subscriptions.Code, subscriptions.Message)
+			return false, yunBeiReplyError(subscriptions.Code, fmt.Errorf("ArtistSublist: code=%d message=%q", subscriptions.Code, subscriptions.Message))
 		}
 
 		for _, artist := range subscriptions.Data {
@@ -433,7 +450,7 @@ func (runtime *yunBeiRuntime) restoreArtist(ctx context.Context, artistID int64)
 	}
 
 	if reply.Code != 200 {
-		return fmt.Errorf("ArtistUnsub: code=%d message=%q", reply.Code, reply.Message)
+		return yunBeiReplyError(reply.Code, fmt.Errorf("ArtistUnsub: code=%d message=%q", reply.Code, reply.Message))
 	}
 
 	return runtime.pollRestore(ctx, "artist restore", func(ctx context.Context) (bool, error) {
@@ -497,7 +514,7 @@ func runYunBeiFollowArtist(ctx context.Context, runtime *yunBeiRuntime, snapshot
 	}
 
 	if followed.Code != 200 {
-		return fmt.Errorf("ArtistSub(%d): code=%d message=%q", artistID, followed.Code, followed.Message)
+		return yunBeiReplyError(followed.Code, fmt.Errorf("ArtistSub(%d): code=%d message=%q", artistID, followed.Code, followed.Message))
 	}
 
 	runtime.addCompensation(
@@ -531,7 +548,7 @@ func (runtime *yunBeiRuntime) loadLikedSongs(ctx context.Context) (map[int64]str
 	}
 
 	if reply.Code != 200 {
-		return nil, fmt.Errorf("SongLikeList: code=%d message=%q", reply.Code, reply.Message)
+		return nil, yunBeiReplyError(reply.Code, fmt.Errorf("SongLikeList: code=%d message=%q", reply.Code, reply.Message))
 	}
 
 	liked := make(map[int64]struct{}, len(reply.Ids))
@@ -554,7 +571,7 @@ func (runtime *yunBeiRuntime) setSongLike(ctx context.Context, songID int64, lik
 	}
 
 	if reply.Code != 200 {
-		return fmt.Errorf("SongLike(%d,%t): code=%d", songID, like, reply.Code)
+		return yunBeiReplyError(reply.Code, fmt.Errorf("SongLike(%d,%t): code=%d message=%q", songID, like, reply.Code, reply.Message))
 	}
 	return nil
 }
@@ -591,7 +608,7 @@ func runYunBeiLikeSong(ctx context.Context, runtime *yunBeiRuntime, snapshot *yu
 	}
 
 	if recommend.Code != 200 {
-		return fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message)
+		return yunBeiReplyError(recommend.Code, fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message))
 	}
 
 	var (

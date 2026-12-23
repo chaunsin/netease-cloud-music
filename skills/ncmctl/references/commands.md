@@ -85,15 +85,14 @@ ncmctl task --scrobble \
 | --- | --- | --- |
 | `--runAll` | false | Register all six jobs (sign, YunBei, partner, scrobble, daily song challenge, fans group) |
 | `--sign` | false | Register the sign job |
-| `--yunbei` | false | Register the YunBei task job |
+| `--yunbei` | false | Register the YunBei task job; runs all tasks unless `--yunbei.task` is set |
 | `--partner` | false | Register the partner job |
 | `--scrobble` | false | Register the scrobble job |
 | `--share` | false | Register the public daily song challenge job |
 | `--fansgroup` | false | Register the fans-group missions job |
 | `--sign.cron` | `0 10 * * *` | Sign schedule |
 | `--yunbei.cron` | `0 12 * * *` | YunBei schedule |
-| `--yunbei.task` | empty | YunBei tasks; comma-separated or repeated |
-| `--yunbei.all` | false | Select every YunBei task |
+| `--yunbei.task` | empty | YunBei tasks; comma-separated or repeated; defaults to all |
 | `--yunbei.title` / `--yunbei.message` | empty | Public YunBei note text overrides |
 | `--yunbei.image` | empty | Local image for the public YunBei note |
 | `--yunbei.delete` | false | Delete only the public YunBei note created and confirmed by that run |
@@ -117,36 +116,51 @@ ncmctl task --scrobble \
 | `--scrobble.num` | 300 | Requested play-log count, 1-300 |
 | `-l, --location` | `Asia/Shanghai` | IANA timezone for cron |
 
-Schedules use standard five-field cron syntax. With no task selector and without `--runAll`, the command exits with an error. YunBei and fans-group scheduling change account state and keep newly published notes by default. Sign and YunBei share one in-process gate, so overlapping triggers retry three times and then skip instead of running concurrently. Press Ctrl+C or send SIGTERM to stop the service.
+Schedules use standard five-field cron syntax. With no task selector and without `--runAll`, the command exits with an error. `--yunbei` runs every registered YunBei task unless `--yunbei.task` narrows the selection. YunBei and fans-group scheduling change account state and keep newly published notes by default. Sign and YunBei share one in-process gate, so overlapping triggers retry three times and then skip instead of running concurrently. Press Ctrl+C or send SIGTERM to stop the service.
 
 ## yunbei
 
-Inspect YunBei state or explicitly run selected tasks. Login is required. `status` is read-only; execution requires `--task` or `--all`.
+Inspect YunBei state or run YunBei tasks. Login is required. `status` is read-only; without `--task`, execution runs all registered tasks.
 
 ```bash
 ncmctl yunbei status
+ncmctl yunbei
 ncmctl yunbei --task sign --task claim
 ncmctl yunbei --task reserve,listen-indie
-ncmctl yunbei --all --delete
+ncmctl yunbei --delete
 ```
 
 `status` includes each entry's server `taskId`, `userTaskId`, `actionType`, and `subAction` for diagnosis. Those values are displayed only; unknown tasks are not routed by their translated name.
 
-Valid task names are `sign`, `reserve`, `view-vip-center`, `like-comment`, `follow-artist`, `collect-song`, `like-song`, `publish-note`, `share-song`, `listen-indie`, `play-daily-recommend`, and `claim`.
+Valid task names and their behaviors:
+
+| Task | Behavior |
+| --- | --- |
+| `sign` | Sign in and claim confirmed eligible consecutive sign-in rewards |
+| `claim` | Claim YunBei rewards for completed tasks |
+| `reserve` | Reserve the event and claim its reward |
+| `view-vip-center` | Report the VIP center browsing action |
+| `like-comment` | Like a comment and restore the original state |
+| `follow-artist` | Follow an artist and restore the original state |
+| `collect-song` | Collect a song into a playlist and restore the original state |
+| `like-song` | Like a song and restore the original state |
+| `publish-note` | Publish a public image-text note |
+| `share-song` | Trigger an external song share |
+| `listen-indie` | Play and report indie songs |
+| `play-daily-recommend` | Play and report daily recommendations for a long time (currently skipped because the evidence gap is open) |
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-t, --task` | empty | Tasks to run; comma-separated or repeated |
-| `--all` | false | Select every YunBei task, including account-changing and long-running work |
-| `--title` / `--message` | empty | Public-note text overrides; a custom message needs at least 20 Unicode characters, matching the server rule 「发布一条≥20字的图文笔记」 |
-| `--image` | empty | JPEG, PNG, GIF, or WebP regular file up to 20 MiB; content and extension must match, and symlinks are rejected |
-| `--delete` | false | Delete only the public note created by this run after task confirmation |
+| `-t, --task` | empty (all) | Tasks to run; comma-separated or repeated; defaults to all registered tasks |
+| `--title` / `--message` | empty | Public-note text overrides; requires `publish-note` or running all tasks; a custom message needs at least 20 Unicode characters, matching the server rule 「发布一条≥20字的图文笔记」 |
+| `--image` | empty | JPEG, PNG, GIF, or WebP regular file up to 20 MiB; content and extension must match, and symlinks are rejected; requires `publish-note` or running all tasks |
+| `--delete` | false | Delete only the public note created by this run after task confirmation; requires `publish-note` or running all tasks |
 
 The command loads one server snapshot, executes tasks serially in fixed stages, and confirms every write against refreshed server state. Artist follows and song likes are performed only when the original state is known, then reversed and queried again. Indie listening uses the server's `singleAmount` and a real 30-second wait per song. Daily-recommend playback uses the remaining seconds reported by the task and may run for more than 45 minutes. Cancellation stops new writes and gives compensation and note deletion a bounded cleanup window.
 
 `publish-note` really publishes a public note. The server gates that task on 「发布一条≥20字的图文笔记」, so a note whose trimmed message is shorter than 20 Unicode characters publishes successfully and returns a positive event ID yet never advances the task; the built-in text and the `--message` floor both enforce the 20-character rule. A compliant note does advance it, but the server credits it asynchronously (measured between 3 seconds and 9.5 minutes), so `publish-note` re-reads the task up to 7 times, 15 seconds apart, instead of using the one-second window the other writes get. If the credit still has not appeared after roughly 90 seconds the run exits non-zero with `action succeeded but task state did not change` even though the note counts — verify with `yunbei status` and collect the reward with a separate `--task claim` run, because the same run blocks claiming entries whose credit is unconfirmed. Notes are deleted only when `--delete` confirmed the task in that run, so a note left unconfirmed by this timing gap stays public.
 
-`--all` selects the full local registry, but server availability still controls execution. Entries not present under a stable server task ID are shown as unavailable and skipped; ncmctl does not match translated task names or use fixed comment, playlist, song, or artist IDs. At present this affects comment-like, playlist-collect, and external-share tasks when the server supplies no stable identity. Reserve reward collection also refuses to send if the current response omits `checkToken`. These skips are deliberate safety boundaries, not successful task completion.
+Running without `--task` selects the full local registry, but server availability still controls execution. Entries not present under a stable server task ID are shown as unavailable and skipped; ncmctl does not match translated task names or use fixed comment, playlist, song, or artist IDs. At present this affects comment-like, playlist-collect, and external-share tasks when the server supplies no stable identity. Reserve reward collection also refuses to send if the current response omits `checkToken`. These skips are deliberate safety boundaries, not successful task completion.
 
 `play-daily-recommend` is gated off before its handler runs. Measured on 2026-11-03, its `startplay`/`play` reports to `/weapi/feedback/weblog` all returned `code=200 data=success` while `听音乐30分钟` stayed at `0/1800` for the whole run (still 0 more than three minutes after the report), so the seconds are counted by some other route that has not been evidenced. The run prints `取证未闭环，已跳过` and counts the task as skipped rather than failed, which also avoids tens of minutes of pointless audio fetching and waiting. See spec-004 G9 and Q7 before re-enabling it.
 

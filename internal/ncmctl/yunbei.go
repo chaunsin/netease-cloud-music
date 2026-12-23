@@ -22,7 +22,6 @@ import (
 
 type YunBeiOpts struct {
 	Tasks   []string
-	All     bool
 	Title   string
 	Message string
 	Image   string
@@ -44,13 +43,17 @@ func NewYunBei(root *Root, l *log.Logger) *YunBei {
 	c.cmd = &cobra.Command{
 		Use:   "yunbei [status]",
 		Short: "Inspect or run selected YunBei tasks",
-		Long: "Inspect YunBei balance, sign-in and task state, or explicitly run selected tasks. " +
+		Long: "Inspect YunBei balance, sign-in and task state, or run YunBei tasks. " +
+			"Without --task, all supported tasks run; use --task to select specific tasks. " +
 			"Execution can publish public notes, interact with comments, artists, playlists and songs, " +
-			"share resources, and consume network traffic for long-running playback. Login is required.",
+			"share resources, and consume network traffic for long-running playback. Login is required. " +
+			"Tasks without a stable server identity are displayed and skipped.\n\n" +
+			"Supported --task values:\n" + yunBeiTaskHelp(),
 		Example: "  ncmctl yunbei status\n" +
+			"  ncmctl yunbei\n" +
+			"  ncmctl yunbei --delete\n" +
 			"  ncmctl yunbei --task sign --task claim\n" +
-			"  ncmctl yunbei --task reserve,listen-indie\n" +
-			"  ncmctl yunbei --all --delete",
+			"  ncmctl yunbei --task reserve,listen-indie",
 		Args: yunBeiArgs,
 	}
 	c.addFlags()
@@ -66,8 +69,7 @@ func (c *YunBei) Command() *cobra.Command {
 }
 
 func (c *YunBei) addFlags() {
-	c.cmd.Flags().StringSliceVarP(&c.opts.Tasks, "task", "t", nil, "tasks to run; comma-separated or repeated")
-	c.cmd.Flags().BoolVar(&c.opts.All, "all", false, "run every supported YunBei task, including account-changing and long-running actions")
+	c.cmd.Flags().StringSliceVarP(&c.opts.Tasks, "task", "t", nil, "tasks to run; comma-separated or repeated (default: all); valid: "+yunBeiTaskNames())
 	c.cmd.Flags().StringVar(&c.opts.Title, "title", "", "title override for the public YunBei note")
 	c.cmd.Flags().StringVar(&c.opts.Message, "message", "", "message override for the public YunBei note; at least 20 Unicode characters")
 	c.cmd.Flags().StringVar(&c.opts.Image, "image", "", "local JPEG, PNG, GIF or WebP image for the public YunBei note; up to 20 MiB")
@@ -83,7 +85,7 @@ func yunBeiArgs(_ *cobra.Command, args []string) error {
 
 func (c *YunBei) validate() error {
 	if c.status {
-		for _, name := range []string{"task", "all", "title", "message", "image", "delete"} {
+		for _, name := range []string{"task", "title", "message", "image", "delete"} {
 			if c.cmd.Flags().Changed(name) {
 				return fmt.Errorf("status cannot be combined with --%s", name)
 			}
@@ -134,40 +136,14 @@ func (c *YunBei) execute(ctx context.Context) error {
 		return fmt.Errorf("NewClient: %w", err)
 	}
 
-	var (
-		runtime *yunBeiRuntime
-		runErr  error
-	)
-
 	defer func() {
-		withTimeout := context.WithTimeout
-		if runtime != nil {
-			withTimeout = runtime.withTimeout
-		}
-
-		closeCtx, cancel := withTimeout(context.WithoutCancel(runCtx), yunBeiCleanupTimeout)
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(runCtx), yunBeiCleanupTimeout)
 		defer cancel()
 
 		closeAPIClient(closeCtx, cli, c.l)
 	}()
 
-	runtime, runErr = c.runCore(runCtx, cli)
-
-	withTimeout := context.WithTimeout
-	if runtime != nil {
-		withTimeout = runtime.withTimeout
-	}
-
-	closeCtx, cancel := withTimeout(context.WithoutCancel(runCtx), yunBeiCleanupTimeout)
-	defer cancel()
-
-	var cleanupErr error
-	if runtime != nil && !c.status {
-		cleanupErr = runtime.cleanup(closeCtx)
-		c.printSummary(runtime)
-	}
-
-	return errors.Join(runErr, cleanupErr)
+	return c.run(runCtx, cli)
 }
 
 func (c *YunBei) run(ctx context.Context, cli *api.Client) error {
@@ -193,7 +169,7 @@ func (c *YunBei) runCore(ctx context.Context, cli *api.Client) (*yunBeiRuntime, 
 	}
 
 	if user.Code != 200 {
-		return nil, fmt.Errorf("GetUserInfo: code=%d message=%q", user.Code, user.Message)
+		return nil, yunBeiReplyError(user.Code, fmt.Errorf("GetUserInfo: code=%d message=%q", user.Code, user.Message))
 	}
 
 	if user.Account == nil {
@@ -225,14 +201,20 @@ func (c *YunBei) runCore(ctx context.Context, cli *api.Client) (*yunBeiRuntime, 
 
 	errs := make([]error, 0, len(c.selected))
 
-	errs = append(errs, c.runStandaloneStage(ctx, runtime, selected, stageAccount)...)
+	accountErrs := c.runStandaloneStage(ctx, runtime, selected, stageAccount)
+	errs = append(errs, accountErrs...)
 
-	errs = append(errs, c.runYunBeiTaskRounds(ctx, runtime, &yunBeiRoundPlan{
-		registry: yunBeiRegistry,
-		selected: selected,
-		load:     runtime.loadTaskSnapshot,
-	})...)
+	if !yunBeiSessionExpiredIn(accountErrs) {
+		roundErrs := c.runYunBeiTaskRounds(ctx, runtime, &yunBeiRoundPlan{
+			registry: yunBeiRegistry,
+			selected: selected,
+			load:     runtime.loadTaskSnapshot,
+		})
+		errs = append(errs, roundErrs...)
 
-	errs = append(errs, c.runStandaloneStage(ctx, runtime, selected, stageClaim)...)
+		if !yunBeiSessionExpiredIn(roundErrs) {
+			errs = append(errs, c.runStandaloneStage(ctx, runtime, selected, stageClaim)...)
+		}
+	}
 	return runtime, errors.Join(errs...)
 }

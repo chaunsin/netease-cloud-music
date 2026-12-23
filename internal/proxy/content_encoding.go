@@ -34,7 +34,7 @@ func decodeHTTPContent(raw []byte, contentEncoding string, limit int64) ([]byte,
 
 		data, truncated, err = decodeOneContentEncoding(data, encoding, limit)
 		if err != nil {
-			return raw, false, err
+			return nil, false, err
 		}
 
 		if truncated {

@@ -130,6 +130,7 @@ func (c *YunBei) runYunBeiTaskRounds(ctx context.Context, runtime *yunBeiRuntime
 		var (
 			roundProgress bool
 			stillPending  bool
+			sessionGone   bool
 		)
 
 		for defIndex := range plan.registry {
@@ -154,6 +155,10 @@ func (c *YunBei) runYunBeiTaskRounds(ctx context.Context, runtime *yunBeiRuntime
 			progressed, runErr := c.runYunBeiDefinition(ctx, runtime, def, snapshot)
 			if runErr != nil {
 				errs = append(errs, runErr)
+				if errors.Is(runErr, errYunBeiSessionExpired) {
+					sessionGone = true
+					break
+				}
 				continue
 			}
 
@@ -161,7 +166,7 @@ func (c *YunBei) runYunBeiTaskRounds(ctx context.Context, runtime *yunBeiRuntime
 			stillPending = stillPending || snapshot.State == yunBeiPending || snapshot.State == yunBeiRunning
 		}
 
-		if !roundProgress || !stillPending {
+		if sessionGone || !roundProgress || !stillPending {
 			break
 		}
 	}
@@ -231,6 +236,9 @@ func (c *YunBei) runStandaloneStage(ctx context.Context, runtime *yunBeiRuntime,
 		snapshot := &yunBeiTaskSnapshot{ID: def.ID, State: yunBeiPending}
 		if _, err := c.runYunBeiDefinition(ctx, runtime, &def, snapshot); err != nil {
 			errs = append(errs, err)
+			if errors.Is(err, errYunBeiSessionExpired) {
+				break
+			}
 		}
 	}
 	return errs

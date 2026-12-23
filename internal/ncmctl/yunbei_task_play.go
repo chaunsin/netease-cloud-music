@@ -47,16 +47,22 @@ func runYunBeiViewVIPCenter(ctx context.Context, runtime *yunBeiRuntime, snapsho
 			return fmt.Errorf("YunBeiVIPCenterTaskExternal: %w", err)
 		}
 
-		if reply.Code != 200 || !reply.Data.Data {
-			return fmt.Errorf(
-				"YunBeiVIPCenterTaskExternal: code=%d data=%t message=%q",
+		if reply.Code != 200 || reply.Data.Code != 200 || !reply.Data.Data {
+			err := fmt.Errorf(
+				"YunBeiVIPCenterTaskExternal: code=%d dataCode=%d data=%t message=%q dataMessage=%q",
 				reply.Code,
+				reply.Data.Code,
 				reply.Data.Data,
+				reply.Message,
 				reply.Data.Message,
 			)
+			if reply.Code == 301 || reply.Data.Code == 301 {
+				return wrapYunBeiSessionExpired(err)
+			}
+			return err
 		}
 
-		runtime.println("  会员中心: 已完成 10 秒浏览上报")
+		runtime.printf("  会员中心: 已完成 %d 秒浏览上报\n", int64(yunBeiVIPCenterViewTime/time.Second))
 	}
 
 	_, err := runtime.observeTask(ctx, snapshot, yunBeiQuickObserve)
@@ -70,7 +76,7 @@ func (runtime *yunBeiRuntime) loadDistributionList(ctx context.Context) (*weapi.
 	}
 
 	if reply.Code != 200 {
-		return nil, fmt.Errorf("YunBeiDistributionList: code=%d message=%q", reply.Code, reply.Message)
+		return nil, yunBeiReplyError(reply.Code, fmt.Errorf("YunBeiDistributionList: code=%d message=%q", reply.Code, reply.Message))
 	}
 
 	if reply.Data.Times < 0 || reply.Data.Times > yunBeiIndieDailyLimit {
@@ -102,7 +108,6 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 		)
 	}
 
-	snapshot.Current = status.Times
 	if status.Times >= snapshot.Target {
 		_, observeErr := runtime.observeTask(ctx, snapshot, yunBeiQuickObserve)
 		return observeErr
@@ -123,14 +128,17 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 	}
 
 	if recommend.Code != 200 {
-		return fmt.Errorf(
+		return yunBeiReplyError(recommend.Code, fmt.Errorf(
 			"YunBeiDistributionRecommendSong: code=%d message=%q",
 			recommend.Code,
 			recommend.Message,
-		)
+		))
 	}
 
-	var progressed bool
+	var (
+		progressed bool
+		lastErr    error
+	)
 
 	for itemIndex := range recommend.Data {
 		item := &recommend.Data[itemIndex]
@@ -143,7 +151,7 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 			Kind:     "distribution-create",
 			TargetID: strconv.FormatInt(item.SongId, 10),
 		}
-		if !runtime.beginAction(key) {
+		if _, attempted := runtime.attempted[key]; attempted {
 			continue
 		}
 
@@ -152,11 +160,27 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 			Level: apitypes.LevelStandard,
 		})
 		if err != nil {
-			return fmt.Errorf("SongPlayerV1(%d): %w", item.SongId, err)
+			if ctx.Err() != nil {
+				return fmt.Errorf("SongPlayerV1(%d): %w", item.SongId, err)
+			}
+
+			lastErr = fmt.Errorf("SongPlayerV1(%d): %w", item.SongId, err)
+			continue
 		}
 
-		if player.Code != 200 || len(player.Data) == 0 || player.Data[0].Code != 200 || player.Data[0].Url == "" {
-			return fmt.Errorf("SongPlayerV1(%d): no playable URL", item.SongId)
+		if player.Code != 200 {
+			playErr := yunBeiReplyError(player.Code, fmt.Errorf("SongPlayerV1(%d): code=%d message=%q", item.SongId, player.Code, player.Message))
+			if errors.Is(playErr, errYunBeiSessionExpired) {
+				return playErr
+			}
+
+			lastErr = playErr
+			continue
+		}
+
+		if len(player.Data) == 0 || player.Data[0].Code != 200 || player.Data[0].Url == "" {
+			lastErr = fmt.Errorf("SongPlayerV1(%d): no playable URL", item.SongId)
+			continue
 		}
 
 		if runtime.fetchAudio == nil {
@@ -169,13 +193,22 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 			player.Data[0].Url,
 			yunBeiIndieAudioFetchLimit,
 		); fetchErr != nil {
-			return fmt.Errorf("fetch listen-indie song %d: %w", item.SongId, fetchErr)
+			if ctx.Err() != nil {
+				return fmt.Errorf("fetch listen-indie song %d: %w", item.SongId, fetchErr)
+			}
+
+			lastErr = fmt.Errorf("fetch listen-indie song %d: %w", item.SongId, fetchErr)
+			continue
 		}
 
 		runtime.printf("  小众歌曲: 正在播放 %s (%d)，等待 30 秒\n", item.SongName, item.SongId)
 
 		if sleepErr := runtime.sleep(ctx, yunBeiIndieListenTime); sleepErr != nil {
 			return fmt.Errorf("listen to indie song %d: %w", item.SongId, sleepErr)
+		}
+
+		if !runtime.beginAction(key) {
+			continue
 		}
 
 		created, err := runtime.weapi.YunBeiDistributionCreate(ctx, &weapi.YunBeiDistributionCreateReq{
@@ -186,13 +219,13 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 		}
 
 		if created.Code != 200 || !created.Data {
-			return fmt.Errorf(
+			return yunBeiReplyError(created.Code, fmt.Errorf(
 				"YunBeiDistributionCreate(%d): code=%d data=%t message=%q",
 				item.SongId,
 				created.Code,
 				created.Data,
 				created.Message,
-			)
+			))
 		}
 
 		refreshed, err := runtime.loadDistributionList(ctx)
@@ -206,14 +239,13 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 		}
 
 		status = refreshed
-		snapshot.Current = status.Times
 		progressed = true
 
 		runtime.printf(
-			"  小众歌曲: %s (%d) 已确认，今日进度 %d/%d\n",
+			"  小众歌曲: %s (%d) 已确认，收听进度 %d/%d\n",
 			item.SongName,
 			item.SongId,
-			snapshot.Current,
+			status.Times,
 			snapshot.Target,
 		)
 
@@ -227,10 +259,6 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 				after.Target = snapshot.Target
 			}
 
-			if after.Current < snapshot.Current {
-				after.Current = snapshot.Current
-			}
-
 			*snapshot = *after
 		}
 
@@ -240,6 +268,9 @@ func runYunBeiListenIndie(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 	}
 
 	if !progressed {
+		if lastErr != nil {
+			return lastErr
+		}
 		return errors.New("YunBeiDistributionRecommendSong returned no usable uncompleted song")
 	}
 	return nil
@@ -252,7 +283,7 @@ func (runtime *yunBeiRuntime) reportWebLog(ctx context.Context, logs []map[strin
 	}
 
 	if reply.Code != 200 {
-		return fmt.Errorf("WebLog: code=%d message=%q", reply.Code, reply.Message)
+		return yunBeiReplyError(reply.Code, fmt.Errorf("WebLog: code=%d message=%q", reply.Code, reply.Message))
 	}
 	return nil
 }
@@ -268,7 +299,7 @@ func runYunBeiPlayDailyRecommend(ctx context.Context, runtime *yunBeiRuntime, sn
 	}
 
 	if role.Code != 200 {
-		return fmt.Errorf("MusicianRoleGet: code=%d message=%q", role.Code, role.Message)
+		return yunBeiReplyError(role.Code, fmt.Errorf("MusicianRoleGet: code=%d message=%q", role.Code, role.Message))
 	}
 
 	var ownArtistID int64
@@ -290,7 +321,7 @@ func runYunBeiPlayDailyRecommend(ctx context.Context, runtime *yunBeiRuntime, sn
 	}
 
 	if recommend.Code != 200 {
-		return fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message)
+		return yunBeiReplyError(recommend.Code, fmt.Errorf("RecommendSongs: code=%d message=%q", recommend.Code, recommend.Message))
 	}
 
 	var progressed bool
@@ -321,7 +352,15 @@ func runYunBeiPlayDailyRecommend(ctx context.Context, runtime *yunBeiRuntime, sn
 			return fmt.Errorf("SongDetail(%d): %w", candidate.Id, err)
 		}
 
-		if detail.Code != 200 || len(detail.Songs) != 1 || detail.Songs[0].Id != candidate.Id {
+		if detail.Code != 200 {
+			detailErr := yunBeiReplyError(detail.Code, fmt.Errorf("SongDetail(%d): code=%d message=%q", candidate.Id, detail.Code, detail.Message))
+			if errors.Is(detailErr, errYunBeiSessionExpired) {
+				return detailErr
+			}
+			continue
+		}
+
+		if len(detail.Songs) != 1 || detail.Songs[0].Id != candidate.Id {
 			continue
 		}
 
@@ -373,7 +412,11 @@ func runYunBeiPlayDailyRecommend(ctx context.Context, runtime *yunBeiRuntime, sn
 			return fmt.Errorf("SongPlayerV1(%d): %w", song.Id, err)
 		}
 
-		if player.Code != 200 || len(player.Data) == 0 || player.Data[0].Code != 200 || player.Data[0].Url == "" {
+		if player.Code != 200 {
+			return yunBeiReplyError(player.Code, fmt.Errorf("SongPlayerV1(%d): code=%d message=%q", song.Id, player.Code, player.Message))
+		}
+
+		if len(player.Data) == 0 || player.Data[0].Code != 200 || player.Data[0].Url == "" {
 			return fmt.Errorf("SongPlayerV1(%d): no playable URL", song.Id)
 		}
 

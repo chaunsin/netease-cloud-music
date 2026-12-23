@@ -573,24 +573,34 @@ type YunBeiTaskListRespV3Data struct {
 }
 
 func (d *YunBeiTaskListRespV3Data) UnmarshalJSON(data []byte) error {
-	type plain YunBeiTaskListRespV3Data
-
-	var decoded plain
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return err
-	}
-
-	*d = YunBeiTaskListRespV3Data(decoded)
-
 	var buckets map[string]json.RawMessage
 	if err := json.Unmarshal(data, &buckets); err != nil {
 		return err
 	}
 
-	delete(buckets, "normal")
+	*d = YunBeiTaskListRespV3Data{}
+
+	if raw, ok := buckets["newbie"]; ok {
+		if err := json.Unmarshal(raw, &d.Newbie); err != nil {
+			return fmt.Errorf("newbie: %w", err)
+		}
+	}
+
+	if raw, ok := buckets["normal"]; ok {
+		if err := json.Unmarshal(raw, &d.Normal); err != nil {
+			return fmt.Errorf("normal: %w", err)
+		}
+
+		delete(buckets, "normal")
+	}
 
 	for name, raw := range buckets {
-		if !nonEmptyYunBeiBucket(raw) {
+		empty, err := isEmptyYunBeiBucket(raw)
+		if err != nil {
+			return fmt.Errorf("bucket %q: %w", name, err)
+		}
+
+		if empty {
 			delete(buckets, name)
 		}
 	}
@@ -601,12 +611,18 @@ func (d *YunBeiTaskListRespV3Data) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func nonEmptyYunBeiBucket(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	return len(trimmed) != 0 &&
-		!bytes.Equal(trimmed, []byte("null")) &&
-		!bytes.Equal(trimmed, []byte("{}")) &&
-		!bytes.Equal(trimmed, []byte("[]"))
+func isEmptyYunBeiBucket(raw json.RawMessage) (bool, error) {
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		return false, err
+	}
+
+	switch compact.String() {
+	case "null", "{}", "[]":
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 // YunBeiTaskListV3 获取用户云贝任务列表V3(任务中心)

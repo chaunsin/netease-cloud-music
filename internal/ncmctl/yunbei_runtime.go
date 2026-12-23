@@ -16,6 +16,50 @@ import (
 	"github.com/chaunsin/netease-cloud-music/pkg/utils"
 )
 
+// errYunBeiSessionExpired 标记服务端返回未登录(301), 编排层据此立即终止后续写入。
+var errYunBeiSessionExpired = errors.New("yunbei session expired")
+
+type yunBeiSessionExpiredError struct {
+	err error
+}
+
+func (e *yunBeiSessionExpiredError) Error() string {
+	return errYunBeiSessionExpired.Error() + ": " + e.err.Error()
+}
+
+func (e *yunBeiSessionExpiredError) Unwrap() error {
+	return e.err
+}
+
+func (e *yunBeiSessionExpiredError) Is(target error) bool {
+	return target == errYunBeiSessionExpired
+}
+
+// wrapYunBeiSessionExpired 包装未登录哨兵并保留原始错误链。
+func wrapYunBeiSessionExpired(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &yunBeiSessionExpiredError{err: err}
+}
+
+// yunBeiReplyError 在业务码为未登录时包装哨兵错误; 其他业务码原样返回。
+func yunBeiReplyError[T ~int | ~int64](code T, err error) error {
+	if code == 301 {
+		return wrapYunBeiSessionExpired(err)
+	}
+	return err
+}
+
+func yunBeiSessionExpiredIn(errs []error) bool {
+	for _, err := range errs {
+		if errors.Is(err, errYunBeiSessionExpired) {
+			return true
+		}
+	}
+	return false
+}
+
 type yunBeiRuntime struct {
 	command        *YunBei
 	l              *log.Logger
@@ -163,7 +207,11 @@ func (runtime *yunBeiRuntime) deletePendingEvents(ctx context.Context) error {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("delete event %d: %w", eventID, err))
 		case reply.Code != 200:
-			errs = append(errs, fmt.Errorf("delete event %d: code=%d message=%q", eventID, reply.Code, reply.Message))
+			errs = append(errs, fmt.Errorf(
+				"delete event %d: %w",
+				eventID,
+				yunBeiReplyError(reply.Code, fmt.Errorf("code=%d message=%q", reply.Code, reply.Message)),
+			))
 		default:
 			runtime.deleteEventIDs[index] = 0
 			runtime.printf("  删除图文: 动态ID %d 已恢复\n", eventID)
@@ -203,25 +251,22 @@ func (runtime *yunBeiRuntime) restoreCompensations(ctx context.Context, start in
 			break
 		}
 
+		var restoreErr error
 		if compensation.restore == nil {
-			errs = append(errs, fmt.Errorf(
-				"restore %s target=%s scope=%s: handler is missing",
-				compensation.Kind,
-				compensation.TargetID,
-				compensation.ScopeID,
-			))
-			continue
+			restoreErr = errors.New("handler is missing")
+		} else {
+			restoreErr = compensation.restore(ctx)
 		}
 
-		if err := compensation.restore(ctx); err != nil {
+		if restoreErr != nil {
 			errs = append(errs, fmt.Errorf(
 				"restore %s target=%s scope=%s: %w",
 				compensation.Kind,
 				compensation.TargetID,
 				compensation.ScopeID,
-				err,
+				restoreErr,
 			))
-			runtime.markPartial(compensation.TaskID, err)
+			runtime.markPartial(compensation.TaskID, restoreErr)
 			runtime.printf(
 				"  恢复失败: %s target=%s scope=%s\n",
 				compensation.Kind,
@@ -289,14 +334,10 @@ func newYunBeiRuntime(command *YunBei, w *weapi.Api, e *eapi.Api, uid int64) *yu
 		fetchAudio: func(ctx context.Context, timeout time.Duration, rawURL string, limit int64) error {
 			return fetchMediaAudioSample(ctx, mediaStrict, timeout, rawURL, limit)
 		},
-		uploadImage: func(ctx context.Context, path string) (string, error) {
-			return e.EventUploadImage(ctx, path)
-		},
-		publishEvent: func(ctx context.Context, req *eapi.EventPublishReq) (*eapi.EventPublishResp, error) {
-			return e.EventPublish(ctx, req)
-		},
-		now:         time.Now,
-		withTimeout: context.WithTimeout,
+		uploadImage:  e.EventUploadImage,
+		publishEvent: e.EventPublish,
+		now:          time.Now,
+		withTimeout:  context.WithTimeout,
 	}
 	runtime.loadSnapshot = runtime.loadTaskSnapshot
 	return runtime

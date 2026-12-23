@@ -80,7 +80,7 @@ Redact recursively by default across URLs, headers, forms, JSON, nested JSON str
 
 Do not use `url.URL.Query()` for capture formatting because it silently discards malformed fields. Preserve any safely decoded field name and replace an unparseable value with `[REDACTED]`; if the name is also unsafe, replace both name and value.
 
-Keep display placeholders out of protocol parsing, parameter precedence, and conflict detection. The `go.mod` language baseline is Go 1.25.0, whose original standard library has no `ParseQuery` parameter-count limit; the limit was added in Go 1.26 and backported to Go 1.25.6 (it affects how `url.ParseQuery` handles large query strings in capture formatting). A toolchain with that limit may reject a whole query before parsing fields. Represent the whole-query failure with a bounded placeholder instead of treating it as a malformed field or bypassing the limit.
+Keep display placeholders out of protocol parsing, parameter precedence, and conflict detection. The `go.mod` language baseline is Go 1.26.10, whose standard library enforces the `ParseQuery` parameter-count limit by default (the limit was added in Go 1.26 and backported to Go 1.25.6, affecting how `url.ParseQuery` handles large query strings in capture formatting). A toolchain with that limit may reject a whole query before parsing fields. Represent the whole-query failure with a bounded placeholder instead of treating it as a malformed field or bypassing the limit.
 
 Only explicit `ShowSensitive` or `--show-sensitive` may expose raw sensitive values. Keep even that mode bounded, and never add secrets to debug logs or test fixtures.
 

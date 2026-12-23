@@ -555,17 +555,21 @@ func noteText(overrideTitle, overrideMessage, defaultMessage string, song dailyS
 	return title, message
 }
 
+// validateLocalImageInfo 校验路径为存在、非符号链接、非空常规文件。
+func validateLocalImageInfo(i os.FileInfo) error {
+	if i.Mode()&os.ModeSymlink != 0 || !i.Mode().IsRegular() || i.Size() == 0 {
+		return errors.New("must be a non-empty regular file, not a symlink")
+	}
+	return nil
+}
+
 // validateLocalImage 校验 path 为存在、非符号链接、非空常规文件; share 与 fansgroup 共用。
 func validateLocalImage(path string) error {
 	i, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-
-	if i.Mode()&os.ModeSymlink != 0 || !i.Mode().IsRegular() || i.Size() == 0 {
-		return errors.New("must be a non-empty regular file, not a symlink")
-	}
-	return nil
+	return validateLocalImageInfo(i)
 }
 
 // validateNoteContent 校验笔记标题/正文/图片参数, share、fansgroup 与 yunbei 命令共用:

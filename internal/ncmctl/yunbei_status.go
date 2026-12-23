@@ -162,54 +162,33 @@ func (c *YunBei) printTaskStatus(items []weapi.YunBeiTaskListV3Item, snapshot *y
 			name = "未命名任务"
 		}
 
-		if index < len(items) {
-			item := &items[index]
+		item := &items[index]
 
-			subAction := item.SubAction
-			if subAction == "" {
-				subAction = "-"
-			}
+		subAction := item.SubAction
+		if subAction == "" {
+			subAction = "-"
+		}
 
-			if current, target, ok := yunBeiTaskProgress(item); ok {
-				c.cmd.Printf(
-					"    - %s | 本地标识 %s | taskId %d | missionCode %s | 原始计数 %d/%d | 奖励 %d | %s\n",
-					name,
-					localID,
-					item.TaskId,
-					missionCode,
-					current,
-					target,
-					task.Reward,
-					task.State,
-				)
-			} else {
-				c.cmd.Printf(
-					"    - %s | 本地标识 %s | taskId %d | missionCode %s | 原始计数 - | 奖励 %d | %s\n",
-					name,
-					localID,
-					item.TaskId,
-					missionCode,
-					task.Reward,
-					task.State,
-				)
-			}
-
-			c.cmd.Printf(
-				"      服务端动作: userTaskId=%d actionType=%d subAction=%s\n",
-				item.UserTaskId,
-				item.ActionType,
-				subAction,
-			)
-			continue
+		progress := "-"
+		if current, target, ok := yunBeiTaskProgress(item); ok {
+			progress = fmt.Sprintf("%d/%d", current, target)
 		}
 
 		c.cmd.Printf(
-			"    - %s | 本地标识 %s | missionCode %s | 原始计数 - | 奖励 %d | %s\n",
+			"    - %s | 本地标识 %s | taskId %d | missionCode %s | 原始计数 %s | 奖励 %d | %s\n",
 			name,
 			localID,
+			item.TaskId,
 			missionCode,
+			progress,
 			task.Reward,
 			task.State,
+		)
+		c.cmd.Printf(
+			"      服务端动作: userTaskId=%d actionType=%d subAction=%s\n",
+			item.UserTaskId,
+			item.ActionType,
+			subAction,
 		)
 	}
 

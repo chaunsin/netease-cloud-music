@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	ncmcrypto "github.com/chaunsin/netease-cloud-music/pkg/crypto"
 )
 
@@ -459,7 +462,7 @@ func TestDecodeXEAPIRequestIssue174GoldenMetadataAndFrames(t *testing.T) {
 		body,
 		false,
 		1<<20,
-		newXeapiSessionCache(nil),
+		newXeapiSessionCache(nil).snapshot(),
 	)
 
 	if result.status != decodeStatusPartial || result.keyVersion != "1000000000000" {
@@ -490,7 +493,7 @@ func TestDecodeXEAPIRequestReferenceVectorWithSyntheticSession(t *testing.T) {
 	body := []byte(url.Values{"B": {goldenB}, "S": {goldenS}, "R": {goldenR}}.Encode())
 	cache := newXeapiSessionCache([]XeapiSessionSeed{{
 		ID: sessionID, Key: sessionKey, Source: XeapiSessionSourceCommandLine,
-	}})
+	}}).snapshot()
 	result := decodeRequestLimitedWithXeapiSessions(
 		http.MethodPost,
 		mustURL(t, "https://interface.music.163.com/xeapi/song/detail"),
@@ -539,7 +542,7 @@ func TestDecodeXEAPIRequestWithSessionRestoresLogicalRequest(t *testing.T) {
 
 	cache := newXeapiSessionCache([]XeapiSessionSeed{{
 		ID: sessionID, Key: sessionKey, Source: XeapiSessionSourceCommandLine,
-	}})
+	}}).snapshot()
 	result := decodeRequestLimitedWithXeapiSessions(
 		http.MethodPost,
 		mustURL(t, "https://interface.music.163.com/xeapi/song/detail"),
@@ -597,12 +600,12 @@ func TestDecodeXEAPIRequestPartialAndFailedBoundaries(t *testing.T) {
 	tests := []struct {
 		name       string
 		mutate     func(url.Values)
-		cache      *xeapiSessionCache
+		cache      *xeapiSessionSnapshot
 		want       decodeStatus
 		wantDetail string
 	}{
-		{name: "unknown session", cache: newXeapiSessionCache(nil), want: decodeStatusPartial, wantDetail: "session key unavailable"},
-		{name: "wrong key", cache: newXeapiSessionCache([]XeapiSessionSeed{{ID: sessionID, Key: "abcdef0123456789", Source: "wrong"}}), want: decodeStatusPartial, wantDetail: "decrypt B"},
+		{name: "unknown session", cache: newXeapiSessionCache(nil).snapshot(), want: decodeStatusPartial, wantDetail: "session key unavailable"},
+		{name: "wrong key", cache: newXeapiSessionCache([]XeapiSessionSeed{{ID: sessionID, Key: "abcdef0123456789", Source: "wrong"}}).snapshot(), want: decodeStatusPartial, wantDetail: "decrypt B"},
 		{name: "missing B", mutate: func(v url.Values) { v.Del("B") }, cache: xeapiTestCache(), want: decodeStatusPartial, wantDetail: "B field is missing"},
 		{name: "missing S", mutate: func(v url.Values) { v.Del("S") }, cache: xeapiTestCache(), want: decodeStatusPartial, wantDetail: "S field is missing"},
 		{name: "missing R", mutate: func(v url.Values) { v.Del("R") }, cache: xeapiTestCache(), want: decodeStatusFailed, wantDetail: "R field is missing"},
@@ -1135,6 +1138,22 @@ func TestIsHex(t *testing.T) {
 	}
 }
 
+func TestDecodeEAPIRequestReportsQueryParseError(t *testing.T) {
+	t.Setenv("GODEBUG", "urlmaxqueryparams=2")
+
+	if _, err := url.ParseQuery("params=deadbeef&a=1&b=2"); err == nil {
+		t.Skip("this Go toolchain does not enforce urlmaxqueryparams")
+	}
+
+	u, err := url.Parse("https://music.163.com/eapi/test?params=deadbeef&a=1&b=2")
+	require.NoError(t, err)
+
+	result := decodeRequestLimitedWithXeapiSessions(http.MethodGet, u, nil, nil, false, 1<<20, nil)
+	assert.Equal(t, decodeStatusFailed, result.status)
+	assert.Contains(t, result.detail, "transport query is invalid: number of URL query parameters exceeded limit")
+	assert.NotContains(t, string(result.query), "deadbeef")
+}
+
 func encryptXEAPIRequestForProxy(t *testing.T, request *ncmcrypto.XeapiEncryptRequest, session ncmcrypto.XeapiSession) url.Values {
 	t.Helper()
 
@@ -1149,8 +1168,8 @@ func encryptXEAPIRequestForProxy(t *testing.T, request *ncmcrypto.XeapiEncryptRe
 	return url.Values{"B": {params["B"]}, "S": {params["S"]}, "R": {params["R"]}}
 }
 
-func xeapiTestCache() *xeapiSessionCache {
-	return newXeapiSessionCache([]XeapiSessionSeed{{ID: "session-id", Key: "0123456789abcdef", Source: XeapiSessionSourceCommandLine}})
+func xeapiTestCache() *xeapiSessionSnapshot {
+	return newXeapiSessionCache([]XeapiSessionSeed{{ID: "session-id", Key: "0123456789abcdef", Source: XeapiSessionSourceCommandLine}}).snapshot()
 }
 
 func assertJSONNumber(t *testing.T, data []byte, key, want string) {

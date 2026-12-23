@@ -23,7 +23,7 @@ type yunBeiCorrelation struct {
 }
 
 func correlateYunBeiTasks(items []weapi.YunBeiTaskListV3Item, todos []eapi.YunBeiTaskTodoRespData, identities yunBeiTaskIdentityIndex) *yunBeiSnapshot {
-	snapshot := &yunBeiSnapshot{Tasks: make([]*yunBeiTaskSnapshot, 0, len(items)+len(todos))}
+	snapshot := &yunBeiSnapshot{Tasks: make([]*yunBeiTaskSnapshot, 0, len(items))}
 	byUserTaskID := make(map[int64]int, len(items))
 	byTaskID := make(map[int64]int, len(items))
 	byMissionCode := make(map[string]int, len(items))
@@ -33,16 +33,10 @@ func correlateYunBeiTasks(items []weapi.YunBeiTaskListV3Item, todos []eapi.YunBe
 		item := &items[itemIndex]
 
 		task := &yunBeiTaskSnapshot{
-			TaskID:      item.TaskId,
-			UserTaskID:  item.UserTaskId,
-			Name:        item.TaskName,
-			Description: item.TaskDescription,
-			Reward:      item.TaskPoint,
-			State:       yunBeiPending,
-			Action: &yunBeiActionRef{
-				TaskID:    item.TaskId,
-				SubAction: item.SubAction,
-			},
+			TaskID: item.TaskId,
+			Name:   item.TaskName,
+			Reward: item.TaskPoint,
+			State:  yunBeiPending,
 		}
 		if current, target, ok := yunBeiTaskProgress(item); ok {
 			task.Current = current
@@ -171,9 +165,7 @@ func correlateYunBeiTasks(items []weapi.YunBeiTaskListV3Item, todos []eapi.YunBe
 		}
 
 		task.Claim = &yunBeiClaimRef{
-			Period:      todo.Period,
-			UserTaskID:  todo.UserTaskId,
-			DepositCode: todo.DepositCode,
+			UserTaskID: todo.UserTaskId,
 		}
 		if todo.Completed {
 			task.State = yunBeiCompletedUnclaimed
@@ -289,7 +281,7 @@ func (runtime *yunBeiRuntime) loadTaskSnapshot(ctx context.Context) (*yunBeiSnap
 	}
 
 	if list.Code != 200 {
-		return nil, fmt.Errorf("YunBeiTaskListV3: code=%d message=%q", list.Code, list.Message)
+		return nil, yunBeiReplyError(list.Code, fmt.Errorf("YunBeiTaskListV3: code=%d message=%q", list.Code, list.Message))
 	}
 
 	if len(list.Data.UnknownBucket) != 0 {
@@ -308,7 +300,7 @@ func (runtime *yunBeiRuntime) loadTaskSnapshot(ctx context.Context) (*yunBeiSnap
 	}
 
 	if todo.Code != 200 {
-		return nil, fmt.Errorf("YunBeiTaskTodo: code=%d message=%q", todo.Code, todo.Message)
+		return nil, yunBeiReplyError(todo.Code, fmt.Errorf("YunBeiTaskTodo: code=%d message=%q", todo.Code, todo.Message))
 	}
 
 	snapshot := correlateYunBeiTasks(list.Data.Normal.List, todo.Data, yunBeiTaskIdentities())

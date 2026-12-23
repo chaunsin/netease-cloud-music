@@ -136,7 +136,7 @@ func (c *Proxy) validate() error {
 	if c.opts.MaxBodyBytes <= 0 {
 		return errors.New("max-body must be greater than zero")
 	}
-	// Capture helpers reserve one extra byte to distinguish truncation.
+	// MaxInt64 is rejected as an unbounded capture sentinel; require a finite budget.
 	if c.opts.MaxBodyBytes == math.MaxInt64 {
 		return fmt.Errorf("max-body must be less than %d bytes", int64(math.MaxInt64))
 	}

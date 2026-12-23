@@ -89,7 +89,7 @@ func normalizeConfig(input *Config) (Config, error) {
 	if cfg.MaxBodyBytes <= 0 {
 		return Config{}, errors.New("max body bytes must be greater than zero")
 	}
-	// Treat MaxInt64 as an unbounded capture request rather than a usable limit.
+	// MaxInt64 is rejected as an unbounded capture sentinel; require a finite budget.
 	if cfg.MaxBodyBytes == math.MaxInt64 {
 		return Config{}, fmt.Errorf("max body bytes must be less than %d", int64(math.MaxInt64))
 	}
@@ -98,7 +98,7 @@ func normalizeConfig(input *Config) (Config, error) {
 		return Config{}, errors.New("shutdown timeout must be greater than zero")
 	}
 
-	if err := validateListenAddress(cfg.ListenAddr, true); err != nil {
+	if err := validateListenAddress(cfg.ListenAddr); err != nil {
 		return Config{}, err
 	}
 
@@ -114,7 +114,7 @@ func normalizeConfig(input *Config) (Config, error) {
 	return cfg, nil
 }
 
-func validateListenAddress(address string, allowPortZero bool) error {
+func validateListenAddress(address string) error {
 	host, portText, err := net.SplitHostPort(address)
 	if err != nil {
 		return fmt.Errorf("invalid listen address %q: %w", address, err)
@@ -125,7 +125,7 @@ func validateListenAddress(address string, allowPortZero bool) error {
 	}
 
 	port, err := strconv.Atoi(portText)
-	if err != nil || port < 0 || port > 65535 || (!allowPortZero && port == 0) {
+	if err != nil || port < 1 || port > 65535 {
 		return errors.New("listen port must be between 1 and 65535")
 	}
 	return nil
