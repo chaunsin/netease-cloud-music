@@ -47,6 +47,9 @@ const (
 
 	checksumsMaxSize = 1 << 20   // 1 MiB
 	archiveMaxSize   = 256 << 20 // 256 MiB
+
+	binaryVersionAttempts   = 11
+	binaryVersionRetryDelay = time.Millisecond
 )
 
 var (
@@ -801,8 +804,12 @@ func versionFromTag(tag string) (string, error) {
 
 // binaryVersion 执行目标二进制 --version 并扫描输出中的 "Version:" 行；
 // 行首允许任意空白、行尾容忍 CRLF，以兼容带 ASCII art 等额外内容的输出。
+// 在 Linux 等系统上，同进程多协程并发 fork/exec 时，刚写完关闭的可执行文件
+// 可能短暂触发 ETXTBSY（https://go.dev/issue/22315），遇到该瞬时错误时退避重试。
 func binaryVersion(binaryPath string) (string, error) {
-	out, err := exec.Command(binaryPath, "--version").Output()
+	out, err := execBinaryOutput(func() ([]byte, error) {
+		return exec.Command(binaryPath, "--version").Output()
+	}, time.Sleep)
 	if err != nil {
 		return "", err
 	}
@@ -814,6 +821,30 @@ func binaryVersion(binaryPath string) (string, error) {
 		}
 	}
 	return "", errors.New("no Version line found")
+}
+
+// execBinaryOutput 执行命令并在遇到瞬时 ETXTBSY 时做有限次指数退避重试，
+// 避免并发 fork 继承了 O_CLOEXEC 写句柄但尚未完成 execve 导致新落盘的
+// 二进制无法立即执行。
+func execBinaryOutput(run func() ([]byte, error), sleep func(time.Duration)) ([]byte, error) {
+	var (
+		out   []byte
+		err   error
+		delay = binaryVersionRetryDelay
+	)
+
+	for attempt := range binaryVersionAttempts {
+		out, err = run()
+		if err == nil || !errors.Is(err, syscall.ETXTBSY) {
+			return out, err
+		}
+
+		if attempt+1 < binaryVersionAttempts {
+			sleep(delay)
+			delay *= 2
+		}
+	}
+	return out, err
 }
 
 // buildGOARM reports the GOARM build setting, which Go does not expose as a
