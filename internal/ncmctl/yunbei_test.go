@@ -1850,9 +1850,9 @@ func TestYunBeiPublishNoteDeletesConfirmedEventInSecondRound(t *testing.T) {
 	}, transport.paths)
 }
 
-// TestYunBeiPublishNoteLogsEventIDDespiteRedactedBody 保证 EventPublish 挂了 SetRedactLogs
-// 隐去正文之后，日志仍能把「实际发布的动态」和「未推进的任务」对上。
-func TestYunBeiPublishNoteLogsEventIDDespiteRedactedBody(t *testing.T) {
+// TestYunBeiPublishNoteLogsEventID 保证日志能把「实际发布的动态」和
+// 「未推进的任务」对上。
+func TestYunBeiPublishNoteLogsEventID(t *testing.T) {
 	client, _ := newSignFlowClient(t, [][]byte{
 		[]byte(`{"code":200,"data":{"dailySongs":[{"id":9,"name":"song","al":{"picUrl":"https://p1.music.126.net/cover.jpg"}}]}}`),
 	})
@@ -1901,7 +1901,6 @@ func TestYunBeiPublishNoteLogsEventIDDespiteRedactedBody(t *testing.T) {
 	assert.Contains(t, output, "publish-note")
 	assert.Contains(t, output, "eventID=99")
 	assert.Contains(t, output, "missionTaskID=6566461")
-	assert.Contains(t, output, "bodyRedacted=true")
 	assert.NotContains(t, output, "originId", "上传后的图片元数据不得进入日志")
 }
 

@@ -53,32 +53,6 @@ func DecodeKey(rs io.ReadSeeker) ([]byte, error) {
 	return decodeKey(rs)
 }
 
-func decodeKey(rs io.ReadSeeker) ([]byte, error) {
-	keyBuf := make([]byte, 4)
-
-	keyLen, err := readUint32(keyBuf, rs)
-	if err != nil {
-		return nil, err
-	}
-
-	keyData := make([]byte, keyLen)
-	if _, readErr := rs.Read(keyData); readErr != nil {
-		return nil, readErr
-	}
-
-	for i := range keyData {
-		keyData[i] ^= 0x64
-	}
-
-	// deKeyData length 130
-	deKeyData, err := decryptAes128Ecb(aesCoreKey, fixBlockSize(keyData))
-	if err != nil {
-		return nil, err
-	}
-	// deKeyData[:17] = len("neteasecloudmusic") = 17
-	return buildKeyBox(deKeyData[17:]), nil
-}
-
 // DecodeMeta decode meta info
 // see: https://stageguard.top/2019/10/27/analyze-163-music-key/#%E6%B3%A8%E9%87%8A%E5%9C%A8%E5%93%AA%EF%BC%9F
 func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
@@ -216,68 +190,6 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 		return nil, fmt.Errorf("unsupported metadata type %q", meta.mt)
 	}
 	return &meta, nil
-}
-
-func decodeCover(rs io.ReadSeeker) ([]byte, int64, error) {
-	// detect whether ncm file
-	if err := IsNCMFile(rs); err != nil {
-		return nil, 0, fmt.Errorf("IsNCMFile: %w", err)
-	}
-
-	// jump the gap(2).
-	if _, err := rs.Seek(2, io.SeekCurrent); err != nil {
-		return nil, 0, err
-	}
-
-	// whether a decoded key is successful
-	keyBuf := make([]byte, 4)
-
-	keyLen, err := readUint32(keyBuf, rs)
-	if err != nil {
-		return nil, 0, fmt.Errorf("readUint32.keyBuf: %w", err)
-	}
-
-	if _, seekErr := rs.Seek(int64(keyLen), io.SeekCurrent); seekErr != nil {
-		return nil, 0, seekErr
-	}
-
-	// get metadata length
-	metaBuf := make([]byte, 4)
-
-	metaLen, err := readUint32(metaBuf, rs)
-	if err != nil {
-		return nil, 0, fmt.Errorf("readUint32.metaBuf: %w", err)
-	}
-
-	if metaLen > 0 {
-		if _, seekErr := rs.Seek(int64(metaLen), io.SeekCurrent); seekErr != nil {
-			return nil, 0, seekErr
-		}
-	}
-
-	// 5 bytes gap + 4 bytes image crc
-	if _, seekErr := rs.Seek(9, io.SeekCurrent); seekErr != nil {
-		return nil, 0, seekErr
-	}
-
-	// get cover image length
-	imgBuf := make([]byte, 4)
-
-	imgLen, err := readUint32(imgBuf, rs)
-	if err != nil {
-		return nil, 0, fmt.Errorf("readUint32.imgBuf: %w", err)
-	}
-	// imgLen <= 0 that means no cover image
-	if imgLen <= 0 {
-		return nil, 0, nil
-	}
-
-	// detect a cover image type
-	imgType := make([]byte, 8)
-	if _, err = rs.Read(imgType); err != nil {
-		return nil, 0, fmt.Errorf("readUint32.imgType: %w", err)
-	}
-	return imgType, int64(imgLen) - 8, nil
 }
 
 func DecodeCoverType(rs io.ReadSeeker) (CoverType, error) {
@@ -620,4 +532,92 @@ func (n *NCM) DecodeMusic(w io.Writer) error {
 
 	_ = offset
 	return decryptMusic(n.box, n.rs, w)
+}
+
+func decodeKey(rs io.ReadSeeker) ([]byte, error) {
+	keyBuf := make([]byte, 4)
+
+	keyLen, err := readUint32(keyBuf, rs)
+	if err != nil {
+		return nil, err
+	}
+
+	keyData := make([]byte, keyLen)
+	if _, readErr := rs.Read(keyData); readErr != nil {
+		return nil, readErr
+	}
+
+	for i := range keyData {
+		keyData[i] ^= 0x64
+	}
+
+	// deKeyData length 130
+	deKeyData, err := decryptAes128Ecb(aesCoreKey, fixBlockSize(keyData))
+	if err != nil {
+		return nil, err
+	}
+	// deKeyData[:17] = len("neteasecloudmusic") = 17
+	return buildKeyBox(deKeyData[17:]), nil
+}
+
+func decodeCover(rs io.ReadSeeker) ([]byte, int64, error) {
+	// detect whether ncm file
+	if err := IsNCMFile(rs); err != nil {
+		return nil, 0, fmt.Errorf("IsNCMFile: %w", err)
+	}
+
+	// jump the gap(2).
+	if _, err := rs.Seek(2, io.SeekCurrent); err != nil {
+		return nil, 0, err
+	}
+
+	// whether a decoded key is successful
+	keyBuf := make([]byte, 4)
+
+	keyLen, err := readUint32(keyBuf, rs)
+	if err != nil {
+		return nil, 0, fmt.Errorf("readUint32.keyBuf: %w", err)
+	}
+
+	if _, seekErr := rs.Seek(int64(keyLen), io.SeekCurrent); seekErr != nil {
+		return nil, 0, seekErr
+	}
+
+	// get metadata length
+	metaBuf := make([]byte, 4)
+
+	metaLen, err := readUint32(metaBuf, rs)
+	if err != nil {
+		return nil, 0, fmt.Errorf("readUint32.metaBuf: %w", err)
+	}
+
+	if metaLen > 0 {
+		if _, seekErr := rs.Seek(int64(metaLen), io.SeekCurrent); seekErr != nil {
+			return nil, 0, seekErr
+		}
+	}
+
+	// 5 bytes gap + 4 bytes image crc
+	if _, seekErr := rs.Seek(9, io.SeekCurrent); seekErr != nil {
+		return nil, 0, seekErr
+	}
+
+	// get cover image length
+	imgBuf := make([]byte, 4)
+
+	imgLen, err := readUint32(imgBuf, rs)
+	if err != nil {
+		return nil, 0, fmt.Errorf("readUint32.imgBuf: %w", err)
+	}
+	// imgLen <= 0 that means no cover image
+	if imgLen <= 0 {
+		return nil, 0, nil
+	}
+
+	// detect a cover image type
+	imgType := make([]byte, 8)
+	if _, err = rs.Read(imgType); err != nil {
+		return nil, 0, fmt.Errorf("readUint32.imgType: %w", err)
+	}
+	return imgType, int64(imgLen) - 8, nil
 }

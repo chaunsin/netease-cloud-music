@@ -1,6 +1,6 @@
 module github.com/chaunsin/netease-cloud-music
 
-go 1.25.0
+go 1.26.10
 
 require (
 	codeberg.org/sbinet/mozcookie v0.4.0

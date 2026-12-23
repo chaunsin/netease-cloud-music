@@ -984,3 +984,5 @@ note.md
 /.agents/skills/prd-to-spec/
 /.workbuddy/memory/
 /.workbuddy/skills/
+golangci-lint
+golangci-lint.exe

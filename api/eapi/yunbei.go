@@ -164,7 +164,7 @@ func (a *Api) YunbeiReserveInfo(ctx context.Context, req *YunbeiReserveInfoReq) 
 	var (
 		url   = "https://interface3.music.163.com/eapi/new/yunbei/activity/reserve/info"
 		reply YunbeiReserveInfoResp
-		opts  = api.NewOptions("eapi.YunbeiReserveInfo").SetEAPI().SetRedactLogs()
+		opts  = api.NewOptions("eapi.YunbeiReserveInfo").SetEAPI()
 	)
 
 	resp, err := a.client.Request(ctx, url, req, &reply, opts)

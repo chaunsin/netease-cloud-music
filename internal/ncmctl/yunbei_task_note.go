@@ -116,9 +116,8 @@ func runYunBeiPublishNote(ctx context.Context, runtime *yunBeiRuntime, snapshot 
 		return recordErr
 	}
 
-	// EventPublish 挂了 SetRedactLogs, 正文不落盘; 这里保留能把「发布动作」和
-	// 「未推进的任务」对上的最小定位字段, 否则排查只能靠翻 V3 全量读取。
-	runtime.l.Debugf("[yunbei] publish-note code=%d eventID=%d missionTaskID=%d bodyRedacted=true",
+	// 保留能把「发布动作」和「未推进的任务」对上的最小定位字段, 否则排查只能靠翻 V3 全量读取。
+	runtime.l.Debugf("[yunbei] publish-note code=%d eventID=%d missionTaskID=%d",
 		published.Code, published.Id, snapshot.TaskID)
 
 	runtime.printf("  发布图文: 动态ID %d\n", published.Id)

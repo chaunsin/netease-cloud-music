@@ -516,7 +516,7 @@ ncmctl yunbei --all --delete
 - 附带取证：`taskPointDetail.status` 的 20 与 100 可按同日数据区分「已完成待领取」与「已领取」（本次 6566461 为 20 且有 300 云贝待领；当天已领取的 3801300/6718451/3809301/3804300 均为 100）。claim 会把本轮 `yunBeiUnconfirmed` 视为不安全任务并阻断归属不明的待领项，因此第三次运行的 `[claim] 今日无需执行` 是预期行为；单独运行 `--task claim` 时进程内 results 为空，可正常领取该 300 云贝。
 - 结论：G7 的发布合同与 `publish-note` 的任务达成条件均已关闭（正文≥20 字是唯一缺失条件，Q6 就此结束）。剩余缺陷是确认窗口过短——publish-note 的服务端计入是异步的，现状会在成功计入后仍以非零退出、无法衔接本轮 claim 与 `--delete`；窗口策略另行决策。
 - 窗口决策（用户选定）：publish-note 的复核改用专属窗口 `yunBeiNoteObserve`（7 次读取 × 15 秒，最长约 90 秒），其余写操作维持 `yunBeiQuickObserve`（3 次 × 1 秒）；90 秒内仍未确认时**保持非零退出与 partial 归类**，不放宽「写操作未经服务端确认即失败」的合同，仅由文案与 `yunbei status` 复核兜底。实测计入延迟可能超过 90 秒（上界未测定，见 Q6），此时该命令仍会报 unconfirmed，但任务实际已达成，单独 `--task claim` 可领取。
-- 排查附带发现：`eapi.EventPublish` 携带 `SetRedactLogs`，`--debug` 下请求与响应正文均不落盘，动态 ID 一度只能靠 stdout。现已在 `runYunBeiPublishNote` 增加 `[yunbei] publish-note code=… eventID=… missionTaskID=… bodyRedacted=true` 结构化 debug 行，把发布动作与未推进的任务直接对上；正文仍保持脱敏，图片元数据不得进入日志。
+- 排查附带发现：动态 ID 一度只能靠 stdout。现已在 `runYunBeiPublishNote` 增加 `[yunbei] publish-note code=… eventID=… missionTaskID=…` 结构化 debug 行，把发布动作与未推进的任务直接对上；图片元数据不得进入日志。
 
 #### 4.5.6 2026-11-03 Authorized Live Execution Evidence
 
@@ -525,10 +525,9 @@ ncmctl yunbei --all --delete
 - 各任务「写操作 → V3 计入」的实测时延（同一轮内可比）：关注歌手 +1.4 秒、红心歌曲 +1.1 秒、探索小众歌曲每次 `distribution/create` 后约 +0.1 秒逐首累计（`1/10 → 10/10`）、**发布图文笔记 +15.8 秒**（`10:50:59.396` 发布 → `10:51:15.186` 计入 `1/1`）。图文这条落在 `yunBeiNoteObserve` 的 7×15 秒窗口内，命令本轮确认成功并进入待领取，随后 claim 领取 300 云贝——4.5.5 的正文长度结论与窗口决策均得到实测支持。计入下界由此从「>3 秒」收紧为「约 15 秒量级」，90 秒窗口有充分余量。
 - `taskPointDetail.status` 的取值由本轮补齐为四档：`0` 未开始、`10` 进行中且未完成（探索小众歌曲 `1/10`–`9/10` 全程为 10）、`20` 已完成待领取、`100` 已领取。
 - **G9 被推翻**：`听音乐30分钟`（taskId 3801300）在整轮 27 次 V3 读取里恒为 `progressRate=0/1800`、`detailStatus=0`、`userTaskId=0`。处理器确实跑完整链路——`startplay` 上报（`10:53:18.430`）→ `song/detail` → `SongPlayerV1` → 取音频 → 真实等待 224 秒（当日剩余 1800 秒，单曲时长 224 秒为上限）→ `play` 上报 `time=224 end=playend`（`10:57:02.659`），两次 `/weapi/feedback/weblog` 均返回 `{"code":200,"data":"success"}`，但服务端进度纹丝不动，最后一次读取在上报 +189 秒之后。因此「复用仓库现有 startplay/play 载荷即可累计日推秒数」不成立：`code=200 data=success` 只表示遥测被接收，不表示云贝计数。同轮对照里，凡走云贝专属上报路由（`ad/power/yunbei/distribution/create`）的任务都在亚秒级计入，说明该任务的计数来源是另一条链路或另一组载荷字段（`source`/`sourceId` 是否必须是日推场景、是否需要播放心跳类端点均未取证，见 Q7）。G9 此前依据的是仓库内既有载荷样本注释，属 spec 4.5 明示的「参考项目硬编码不构成充分证据」，本轮为其反例。
-- `reserve` 侧本轮触发的是实现自身的快速失败：`eapi.YunbeiReserveInfo` 返回 `type=PREV_BOOKED_UNCLAIMED` 但 `data.reqId`/`data.checkToken` 为空，处理器按 G4 约定拒绝写入。该响应解密后 817 字节，远大于当前结构体的三个字段，说明 `data` 里另有载荷未被映射；但 `YunbeiReserveInfo` 挂了 `SetRedactLogs`，`--debug` 下正文不落盘，日志无法回答「字段到底叫什么、嵌在哪一层」。Q3 因此仍无法凭日志关闭，需要该端点的脱敏响应正文（或等价的键名结构取证）。
+- `reserve` 侧本轮触发的是实现自身的快速失败：`eapi.YunbeiReserveInfo` 返回 `type=PREV_BOOKED_UNCLAIMED` 但 `data.reqId`/`data.checkToken` 为空，处理器按 G4 约定拒绝写入。该响应解密后 817 字节，远大于当前结构体的三个字段，说明 `data` 里另有载荷未被映射。Q3 仍需要该端点的响应正文或等价的键名结构取证。
 - 汇总口径：`success=6 skipped=4 partial=1 failed=1`。`partial` 是 play-daily-recommend（动作成功、状态未变），`failed` 是 reserve（缺 `reqId`/`checkToken`）。
 - 处置决策（用户选定）：`yunBeiTaskDef` 新增 `EvidenceGap`，非空时 `runYunBeiDefinition` 在调用处理器之前就把结果记为 `unavailable` 并打印「取证未闭环，已跳过」，归入 `skipped` 而非 `failed`——失败保留给真实的写入/校验错误，同时不再为已证伪的链路付出长时间播放的流量与等待。play-daily-recommend 据此挂起，Q7 取证后清除标记即可恢复；处理器与其单元测试保持原样，避免取证后重写。
-- 配套取证能力：`api` 层在 `redactLogs` 的响应上新增 `[response.shape]` debug 行，只输出解密正文的**键路径**（键名与层级，取值一律不落盘，深度 4、条数 64 上限）。这是 Q3 这类「正文被刻意脱敏、但需要知道未映射字段叫什么」场景的日志内取证手段；`YunbeiReserveInfo` 的下一次 `--debug` 运行即可直接看到 `data` 的真实字段布局。
 
 ### 4.6 Breaking Changes
 

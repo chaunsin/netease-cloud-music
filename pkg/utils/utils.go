@@ -470,26 +470,6 @@ type NVIDInput struct {
 	ClientHeight  int     // document.body.clientHeight
 }
 
-// strToEnt 与网页 JS 中的 str_to_ent() 保持一致。
-// ASCII(<=255) 字符保持不变；
-// >255 的 Unicode 字符转换成 HTML 十进制实体，例如：
-// "你" -> "&#20320;".
-func strToEnt(s string) string {
-	var b strings.Builder
-
-	for _, v := range utf16.Encode([]rune(s)) {
-		if v > 255 {
-			b.WriteString("&#")
-			b.WriteString(strconv.FormatUint(uint64(v), 10))
-			b.WriteByte(';')
-		} else {
-			b.WriteByte(byte(v))
-		}
-	}
-
-	return b.String()
-}
-
 // GenerateNVID 根据网易网页算法生成 _ntes_nuid 访客哈希。
 // _ntes_nnid 在该哈希后追加一个13位毫秒时间戳。
 // ref: https://github.com/Binaryify/NeteaseCloudMusicApi/pull/291 .
@@ -548,22 +528,6 @@ func GenerateFakeNVID() (string, string, error) {
 	return nnid, nuid, nil
 }
 
-func randomJsessionStr(length int) (string, error) {
-	var b strings.Builder
-	b.Grow(length)
-
-	random := make([]byte, length)
-	if _, err := cryptorand.Read(random); err != nil {
-		return "", err
-	}
-
-	for _, v := range random {
-		b.WriteByte(jsessionIDCharset[int(v)%len(jsessionIDCharset)])
-	}
-
-	return b.String(), nil
-}
-
 // GenerateFakeJSessionIDWYYY 生成一个格式与网易 JSESSIONID-WYYY 相似的值,在weapi中cookie中使用。
 // 注意: 这不是一个真实有效的算法。
 // ref: https://github.com/Binaryify/NeteaseCloudMusicApi/pull/291
@@ -579,4 +543,40 @@ func GenerateFakeJSessionIDWYYY() (string, error) {
 	}
 
 	return fmt.Sprintf("%s:%d", token, time.Now().UnixMilli()), nil
+}
+
+// strToEnt 与网页 JS 中的 str_to_ent() 保持一致。
+// ASCII(<=255) 字符保持不变；
+// >255 的 Unicode 字符转换成 HTML 十进制实体，例如：
+// "你" -> "&#20320;".
+func strToEnt(s string) string {
+	var b strings.Builder
+
+	for _, v := range utf16.Encode([]rune(s)) {
+		if v > 255 {
+			b.WriteString("&#")
+			b.WriteString(strconv.FormatUint(uint64(v), 10))
+			b.WriteByte(';')
+		} else {
+			b.WriteByte(byte(v))
+		}
+	}
+
+	return b.String()
+}
+
+func randomJsessionStr(length int) (string, error) {
+	var b strings.Builder
+	b.Grow(length)
+
+	random := make([]byte, length)
+	if _, err := cryptorand.Read(random); err != nil {
+		return "", err
+	}
+
+	for _, v := range random {
+		b.WriteByte(jsessionIDCharset[int(v)%len(jsessionIDCharset)])
+	}
+
+	return b.String(), nil
 }

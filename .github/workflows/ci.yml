@@ -5,29 +5,50 @@ name: ci
 
 on:
   push:
-    #    branches: [ "" ]
+    branches:
+      - "**"
     tags:
       - "v*"
   pull_request:
-  #    branches: [ "" ]
   workflow_dispatch:
-    inputs:
-      debug_enabled:
-        description: "用于手动触发测试"
-        required: true
-        default: "true"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build:
+  test:
     if: ${{ github.repository == 'chaunsin/netease-cloud-music' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go environment
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: Run tests
+        run: make test
+
+  lint:
+    if: ${{ github.repository == 'chaunsin/netease-cloud-music' }}
+    uses: ./.github/workflows/lint.yml
+
+  release:
+    needs:
+      - test
+      - lint
+    if: ${{ github.repository == 'chaunsin/netease-cloud-music' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       # Step 0: 检出代码
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -40,7 +61,7 @@ jobs:
 
       # Step 2: 设置 Go 环境
       - name: Set up Go environment
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: "go.mod"
           check-latest: true
@@ -50,7 +71,7 @@ jobs:
       # https://github.com/jaywcjlove/changelog-generator
       - name: Generate changelog
         id: changelog
-        uses: jaywcjlove/changelog-generator@main
+        uses: jaywcjlove/changelog-generator@00eecde44f40feee4b5c96fe16e5cfdeab76336a # v2.4.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           head-ref: ${{ env.PREVIOUS_TAG }}
@@ -84,16 +105,29 @@ jobs:
 
       # Step 5: 发布
       - name: Run GoReleaser
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           # either 'goreleaser' (default) or 'goreleaser-pro'
           distribution: goreleaser
-          # 'latest', 'nightly', or a semver
-          version: "~> v2"
+          # Pin the release tool version for reproducible builds.
+          version: v2.20.7
           args: release --clean --release-notes=./note.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GPG_FINGERPRINT: ${{ steps.import_gpg.outputs.fingerprint }}
           # Your GoReleaser Pro key, if you are using the 'goreleaser-pro' distribution
           # GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+
+  image:
+    needs:
+      - test
+      - lint
+    if: ${{ github.repository == 'chaunsin/netease-cloud-music' && startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/deploy_image.yml
+    secrets:
+      DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}

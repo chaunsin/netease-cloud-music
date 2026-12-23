@@ -1469,6 +1469,66 @@ func TestClientCloseClosesIdleConnections(t *testing.T) {
 	assert.Equal(t, 1, transport.closeCalls)
 }
 
+func TestDeduplicateCookieLayerFastPaths(t *testing.T) {
+	assert.Nil(t, deduplicateCookieLayer(nil))
+	assert.Nil(t, deduplicateCookieLayer([]*http.Cookie{}))
+	assert.Nil(t, deduplicateCookieLayer([]*http.Cookie{nil}))
+
+	single := []*http.Cookie{{Name: "a", Value: "1"}}
+	assert.Equal(t, single, deduplicateCookieLayer(single))
+
+	multiple := []*http.Cookie{
+		{Name: "a", Value: "1"},
+		nil,
+		{Name: "a", Value: "2"},
+		{Name: "b", Value: "3"},
+	}
+	deduped := deduplicateCookieLayer(multiple)
+	assert.Equal(t, []*http.Cookie{
+		{Name: "a", Value: "2"},
+		{Name: "b", Value: "3"},
+	}, deduped)
+}
+
+func TestMergeCookieLayerFastPaths(t *testing.T) {
+	// base 和 override 均为空
+	assert.Nil(t, mergeCookieLayer(nil, nil))
+	assert.Nil(t, mergeCookieLayer([]*http.Cookie{}, []*http.Cookie{}))
+
+	base := []*http.Cookie{{Name: "b1", Value: "v1"}, {Name: "b2", Value: "v2"}}
+	// override 为空，直接返回 base（去 nil）
+	assert.Equal(t, base, mergeCookieLayer(base, nil))
+
+	// base 为空，直接返回去重后的 override
+	override := []*http.Cookie{{Name: "o1", Value: "ov1"}}
+	assert.Equal(t, override, mergeCookieLayer(nil, override))
+
+	// override 长度为 1 的 fast-path
+	overrideSingle := []*http.Cookie{{Name: "b1", Value: "new_v1"}}
+	merged := mergeCookieLayer(base, overrideSingle)
+	assert.Equal(t, []*http.Cookie{
+		{Name: "b2", Value: "v2"},
+		{Name: "b1", Value: "new_v1"},
+	}, merged)
+}
+
+func TestConcurrentCloseIdleConnections(t *testing.T) {
+	jar := newCookieTransportTestJar(t)
+	transport := new(closeIdleTestTransport)
+	ct := newCookieTransport(jar, transport)
+
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			ct.CloseIdleConnections()
+		})
+	}
+
+	wg.Wait()
+
+	assert.GreaterOrEqual(t, transport.closeCalls, 1)
+}
+
 func newCookieTransportTestJar(t *testing.T) http.CookieJar {
 	t.Helper()
 
@@ -1568,64 +1628,4 @@ func responseWithCookies(request *http.Request, status int, header http.Header) 
 		Body:       io.NopCloser(bytes.NewReader([]byte(`{"code":200}`))),
 		Request:    request,
 	}
-}
-
-func TestDeduplicateCookieLayerFastPaths(t *testing.T) {
-	assert.Nil(t, deduplicateCookieLayer(nil))
-	assert.Nil(t, deduplicateCookieLayer([]*http.Cookie{}))
-	assert.Nil(t, deduplicateCookieLayer([]*http.Cookie{nil}))
-
-	single := []*http.Cookie{{Name: "a", Value: "1"}}
-	assert.Equal(t, single, deduplicateCookieLayer(single))
-
-	multiple := []*http.Cookie{
-		{Name: "a", Value: "1"},
-		nil,
-		{Name: "a", Value: "2"},
-		{Name: "b", Value: "3"},
-	}
-	deduped := deduplicateCookieLayer(multiple)
-	assert.Equal(t, []*http.Cookie{
-		{Name: "a", Value: "2"},
-		{Name: "b", Value: "3"},
-	}, deduped)
-}
-
-func TestMergeCookieLayerFastPaths(t *testing.T) {
-	// base 和 override 均为空
-	assert.Nil(t, mergeCookieLayer(nil, nil))
-	assert.Nil(t, mergeCookieLayer([]*http.Cookie{}, []*http.Cookie{}))
-
-	base := []*http.Cookie{{Name: "b1", Value: "v1"}, {Name: "b2", Value: "v2"}}
-	// override 为空，直接返回 base（去 nil）
-	assert.Equal(t, base, mergeCookieLayer(base, nil))
-
-	// base 为空，直接返回去重后的 override
-	override := []*http.Cookie{{Name: "o1", Value: "ov1"}}
-	assert.Equal(t, override, mergeCookieLayer(nil, override))
-
-	// override 长度为 1 的 fast-path
-	overrideSingle := []*http.Cookie{{Name: "b1", Value: "new_v1"}}
-	merged := mergeCookieLayer(base, overrideSingle)
-	assert.Equal(t, []*http.Cookie{
-		{Name: "b2", Value: "v2"},
-		{Name: "b1", Value: "new_v1"},
-	}, merged)
-}
-
-func TestConcurrentCloseIdleConnections(t *testing.T) {
-	jar := newCookieTransportTestJar(t)
-	transport := new(closeIdleTestTransport)
-	ct := newCookieTransport(jar, transport)
-
-	var wg sync.WaitGroup
-	for range 20 {
-		wg.Go(func() {
-			ct.CloseIdleConnections()
-		})
-	}
-
-	wg.Wait()
-
-	assert.GreaterOrEqual(t, transport.closeCalls, 1)
 }

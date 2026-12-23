@@ -365,34 +365,6 @@ func (c *Cookie) canMigrateLegacyBucket(bucket, target, legacy string, hostOnly 
 	return hostOnly || reflect.TypeOf(c.jar.psList) == reflect.TypeOf(publicsuffix.List)
 }
 
-// normalizeSequenceNumbers preserves RFC ordering while removing persisted gaps and overflow edges.
-func normalizeSequenceNumbers(entries []loadedEntry) uint64 {
-	sort.Slice(entries, func(i, j int) bool {
-		left := &entries[i]
-
-		right := &entries[j]
-		if order := left.entry.Creation.Compare(right.entry.Creation); order != 0 {
-			return order < 0
-		}
-
-		if left.entry.seqNum != right.entry.seqNum {
-			return left.entry.seqNum < right.entry.seqNum
-		}
-
-		if left.bucket != right.bucket {
-			return left.bucket < right.bucket
-		}
-
-		return left.id < right.id
-	})
-
-	for i := range entries {
-		entries[i].entry.seqNum = uint64(i)
-	}
-
-	return uint64(len(entries))
-}
-
 func (c *Cookie) export() error {
 	c.persistMu.Lock()
 	defer c.persistMu.Unlock()
@@ -422,60 +394,6 @@ func (c *Cookie) snapshot() map[string]map[string]Entry {
 	}
 
 	return exported
-}
-
-func writeCookieFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create cookie directory: %w", err)
-	}
-
-	temp, createErr := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
-	if createErr != nil {
-		return fmt.Errorf("create temporary cookie file: %w", createErr)
-	}
-
-	var (
-		tempName   = temp.Name()
-		tempClosed bool
-	)
-
-	defer func() {
-		if !tempClosed {
-			_ = temp.Close()
-		}
-
-		_ = os.Remove(tempName)
-	}()
-
-	if err := temp.Chmod(0o600); err != nil {
-		return fmt.Errorf("restrict temporary cookie file: %w", err)
-	}
-
-	written, writeErr := temp.Write(data)
-	if writeErr != nil {
-		return fmt.Errorf("write temporary cookie file: %w", writeErr)
-	}
-
-	if written != len(data) {
-		return fmt.Errorf("write temporary cookie file: %w", io.ErrShortWrite)
-	}
-
-	if err := temp.Sync(); err != nil {
-		return fmt.Errorf("sync temporary cookie file: %w", err)
-	}
-
-	if err := temp.Close(); err != nil {
-		return fmt.Errorf("close temporary cookie file: %w", err)
-	}
-
-	tempClosed = true
-
-	if err := os.Rename(tempName, path); err != nil {
-		return fmt.Errorf("replace cookie file: %w", err)
-	}
-
-	return nil
 }
 
 type Entry struct {
@@ -562,31 +480,6 @@ func (e *Entry) runtimeEntry() entry {
 	}
 }
 
-func decodeRequiredEntryField(fields map[string]json.RawMessage, name string, dest any) error {
-	raw, ok := fields[name]
-	if !ok {
-		return fmt.Errorf("cookie entry field %q is missing", name)
-	}
-
-	if isJSONNull(raw) {
-		return nullEntryFieldError(name)
-	}
-
-	if err := json.Unmarshal(raw, dest); err != nil {
-		return fmt.Errorf("decode cookie entry field %q: %w", name, err)
-	}
-
-	return nil
-}
-
-func isJSONNull(raw json.RawMessage) bool {
-	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
-}
-
-func nullEntryFieldError(name string) error {
-	return fmt.Errorf("cookie entry field %q is null", name)
-}
-
 func (e *entry) persistedEntry() Entry {
 	return Entry{
 		Name:       e.Name,
@@ -640,4 +533,111 @@ func WithPublicSuffixList(list PublicSuffixList) Option {
 
 		p.PublicSuffixList = list
 	})
+}
+
+// normalizeSequenceNumbers preserves RFC ordering while removing persisted gaps and overflow edges.
+func normalizeSequenceNumbers(entries []loadedEntry) uint64 {
+	sort.Slice(entries, func(i, j int) bool {
+		left := &entries[i]
+
+		right := &entries[j]
+		if order := left.entry.Creation.Compare(right.entry.Creation); order != 0 {
+			return order < 0
+		}
+
+		if left.entry.seqNum != right.entry.seqNum {
+			return left.entry.seqNum < right.entry.seqNum
+		}
+
+		if left.bucket != right.bucket {
+			return left.bucket < right.bucket
+		}
+
+		return left.id < right.id
+	})
+
+	for i := range entries {
+		entries[i].entry.seqNum = uint64(i)
+	}
+
+	return uint64(len(entries))
+}
+
+func writeCookieFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create cookie directory: %w", err)
+	}
+
+	temp, createErr := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
+	if createErr != nil {
+		return fmt.Errorf("create temporary cookie file: %w", createErr)
+	}
+
+	var (
+		tempName   = temp.Name()
+		tempClosed bool
+	)
+
+	defer func() {
+		if !tempClosed {
+			_ = temp.Close()
+		}
+
+		_ = os.Remove(tempName)
+	}()
+
+	if err := temp.Chmod(0o600); err != nil {
+		return fmt.Errorf("restrict temporary cookie file: %w", err)
+	}
+
+	written, writeErr := temp.Write(data)
+	if writeErr != nil {
+		return fmt.Errorf("write temporary cookie file: %w", writeErr)
+	}
+
+	if written != len(data) {
+		return fmt.Errorf("write temporary cookie file: %w", io.ErrShortWrite)
+	}
+
+	if err := temp.Sync(); err != nil {
+		return fmt.Errorf("sync temporary cookie file: %w", err)
+	}
+
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close temporary cookie file: %w", err)
+	}
+
+	tempClosed = true
+
+	if err := os.Rename(tempName, path); err != nil {
+		return fmt.Errorf("replace cookie file: %w", err)
+	}
+
+	return nil
+}
+
+func decodeRequiredEntryField(fields map[string]json.RawMessage, name string, dest any) error {
+	raw, ok := fields[name]
+	if !ok {
+		return fmt.Errorf("cookie entry field %q is missing", name)
+	}
+
+	if isJSONNull(raw) {
+		return nullEntryFieldError(name)
+	}
+
+	if err := json.Unmarshal(raw, dest); err != nil {
+		return fmt.Errorf("decode cookie entry field %q: %w", name, err)
+	}
+
+	return nil
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+func nullEntryFieldError(name string) error {
+	return fmt.Errorf("cookie entry field %q is null", name)
 }

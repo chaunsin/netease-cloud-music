@@ -26,40 +26,6 @@ import (
 
 const dailySongCoverLimit int64 = 20 << 20
 
-// validateLocalImage 校验 path 为存在、非符号链接、非空常规文件; share 与 fansgroup 共用。
-func validateLocalImage(path string) error {
-	i, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-
-	if i.Mode()&os.ModeSymlink != 0 || !i.Mode().IsRegular() || i.Size() == 0 {
-		return errors.New("must be a non-empty regular file, not a symlink")
-	}
-	return nil
-}
-
-// validateNoteContent 校验笔记标题/正文/图片参数, share、fansgroup 与 yunbei 命令共用:
-// 标题不得为纯空白, 正文 TrimSpace 后至少 messageMin 个 Unicode 字符, 图片须为可用本地文件。
-// messageMin 由调用方决定, 因为各任务对正文长度的服务端要求不同: 每日推歌与乐迷团是 10,
-// 云贝「发布图文笔记」的 V3 taskDescription 明确要求「≥20字」。
-func validateNoteContent(title, message, image string, messageMin int) error {
-	if title != "" && strings.TrimSpace(title) == "" {
-		return errors.New("title must not be empty")
-	}
-
-	if message != "" && utf8.RuneCountInString(strings.TrimSpace(message)) < messageMin {
-		return fmt.Errorf("message must contain at least %d Unicode characters", messageMin)
-	}
-
-	if image != "" {
-		if err := validateLocalImage(image); err != nil {
-			return fmt.Errorf("image: %w", err)
-		}
-	}
-	return nil
-}
-
 type dailySongState string
 
 const (
@@ -67,22 +33,6 @@ const (
 	stateNotRegistered dailySongState = "not-registered" // 未参与活动报名
 	stateIsRegister    dailySongState = "is-register"    // 已报名
 )
-
-func classifyGuide(g *eapi.DailySongShareRegistrationGuideResp) dailySongState {
-	d := g.Data
-	if d.RegisteredGuide.AlreadyPubEvent {
-		return stateCompleted
-	}
-
-	switch v := d.RegisterStatus; v {
-	case "NOREGISTER":
-		return stateNotRegistered
-	case "REGISTER":
-		return stateIsRegister
-	default:
-		return dailySongState("unknow status: " + v)
-	}
-}
 
 type ShareOpts struct {
 	SongID                int64
@@ -603,4 +553,54 @@ func noteText(overrideTitle, overrideMessage, defaultMessage string, song dailyS
 	}
 
 	return title, message
+}
+
+// validateLocalImage 校验 path 为存在、非符号链接、非空常规文件; share 与 fansgroup 共用。
+func validateLocalImage(path string) error {
+	i, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+
+	if i.Mode()&os.ModeSymlink != 0 || !i.Mode().IsRegular() || i.Size() == 0 {
+		return errors.New("must be a non-empty regular file, not a symlink")
+	}
+	return nil
+}
+
+// validateNoteContent 校验笔记标题/正文/图片参数, share、fansgroup 与 yunbei 命令共用:
+// 标题不得为纯空白, 正文 TrimSpace 后至少 messageMin 个 Unicode 字符, 图片须为可用本地文件。
+// messageMin 由调用方决定, 因为各任务对正文长度的服务端要求不同: 每日推歌与乐迷团是 10,
+// 云贝「发布图文笔记」的 V3 taskDescription 明确要求「≥20字」。
+func validateNoteContent(title, message, image string, messageMin int) error {
+	if title != "" && strings.TrimSpace(title) == "" {
+		return errors.New("title must not be empty")
+	}
+
+	if message != "" && utf8.RuneCountInString(strings.TrimSpace(message)) < messageMin {
+		return fmt.Errorf("message must contain at least %d Unicode characters", messageMin)
+	}
+
+	if image != "" {
+		if err := validateLocalImage(image); err != nil {
+			return fmt.Errorf("image: %w", err)
+		}
+	}
+	return nil
+}
+
+func classifyGuide(g *eapi.DailySongShareRegistrationGuideResp) dailySongState {
+	d := g.Data
+	if d.RegisteredGuide.AlreadyPubEvent {
+		return stateCompleted
+	}
+
+	switch v := d.RegisterStatus; v {
+	case "NOREGISTER":
+		return stateNotRegistered
+	case "REGISTER":
+		return stateIsRegister
+	default:
+		return dailySongState("unknow status: " + v)
+	}
 }

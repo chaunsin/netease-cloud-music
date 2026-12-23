@@ -13,39 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func writeTestConfig(t *testing.T, extra string) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	content := `version: "1.0"
-log:
-  app: ncm-test
-  format: text
-  level: info
-  stdout: false
-  rotate:
-    filename: "${HOME}/logs/ncm.log"
-    maxsize: 10
-    maxage: 2
-    maxbackups: 1
-    localtime: true
-    compress: false
-network:
-  debug: false
-  timeout: 15s
-  retry: 2
-  cookie:
-    filepath: "${HOME}/cookies/cookie.json"
-    interval: 5s
-database:
-  driver: badger
-  path: "${HOME}/database/"
-` + extra
-
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	return path
-}
-
 func TestNewLoadsExactConfigAndEnvironment(t *testing.T) {
 	path := writeTestConfig(t, "")
 	t.Setenv("NCMCTL_LOG_LEVEL", "debug")
@@ -120,4 +87,37 @@ func TestReplaceMagicVariablesUsesRuntimeHome(t *testing.T) {
 	assert.Equal(t, filepath.Join(home, "logs", "ncm.log"), cfg.Log.Rotate.Filename)
 	assert.Equal(t, filepath.Join(home, "cookies", "cookie.json"), cfg.Network.Cookie.Filepath)
 	assert.Equal(t, filepath.Join(home, "database"), filepath.Clean(cfg.Database.Path))
+}
+
+func writeTestConfig(t *testing.T, extra string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	content := `version: "1.0"
+log:
+  app: ncm-test
+  format: text
+  level: info
+  stdout: false
+  rotate:
+    filename: "${HOME}/logs/ncm.log"
+    maxsize: 10
+    maxage: 2
+    maxbackups: 1
+    localtime: true
+    compress: false
+network:
+  debug: false
+  timeout: 15s
+  retry: 2
+  cookie:
+    filepath: "${HOME}/cookies/cookie.json"
+    interval: 5s
+database:
+  driver: badger
+  path: "${HOME}/database/"
+` + extra
+
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
 }

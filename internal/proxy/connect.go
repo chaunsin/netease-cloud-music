@@ -509,8 +509,7 @@ func isTimeoutError(err error) bool {
 }
 
 func clientHelloFailureReason(err error) string {
-	var recordHeaderError tls.RecordHeaderError
-	if errors.As(err, &recordHeaderError) {
+	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
 		return "not_tls_client_hello"
 	}
 

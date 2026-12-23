@@ -11,11 +11,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -251,22 +249,6 @@ func TestWeapiRequestSetsVisitorCookies(t *testing.T) {
 	assert.NotEmpty(t, parts[1])
 }
 
-func newIdentitySeedClient(t *testing.T, cookieFile string) (*Client, *log.Logger) {
-	t.Helper()
-
-	logger := log.New(&log.Config{Level: "error"})
-	client, err := NewClient(&Config{
-		Timeout: time.Second,
-		HomeDir: t.TempDir(),
-		Cookie: cookie.Config{
-			Filepath: cookieFile,
-			Interval: 0,
-		},
-	}, logger)
-	require.NoError(t, err)
-	return client, logger
-}
-
 func TestNewClientSeedsIdentityCookies(t *testing.T) {
 	musicURL := mustParseURL(t, "https://music.163.com")
 	identityNames := []string{"WNMCID", "_ntes_nnid", "_ntes_nuid"}
@@ -317,20 +299,6 @@ func TestNewClientKeepsExistingIdentityCookies(t *testing.T) {
 	assert.NotEmpty(t, secondValues["_ntes_nnid"])
 }
 
-func newDownloadTestClient(body io.ReadCloser, statusCode int, contentLength int64) *Client {
-	restyClient := resty.New()
-	restyClient.SetTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode:    statusCode,
-			Header:        make(http.Header),
-			Body:          body,
-			ContentLength: contentLength,
-		}, nil
-	}))
-
-	return &Client{cli: restyClient}
-}
-
 // The fixture is hex-encoded only for source readability; the HTTP response uses decoded binary bytes.
 const eapiTestResponseCiphertextHex = "DCC52B3013E9B66C038F8E027E580ECEDF84E0F44CB93FC365BED7B646A9BC08"
 
@@ -355,163 +323,6 @@ type customEAPIRequest struct{}
 
 func (customEAPIRequest) MarshalJSON() ([]byte, error) {
 	return []byte(`{"id":"custom"}`), nil
-}
-
-type restyLogCounter struct {
-	calls int
-}
-
-func (l *restyLogCounter) Errorf(_ string, _ ...any) {
-	l.calls++
-}
-
-func (l *restyLogCounter) Warnf(_ string, _ ...any) {
-	l.calls++
-}
-
-func (l *restyLogCounter) Debugf(_ string, _ ...any) {
-	l.calls++
-}
-
-func TestRequestEncryptedEAPISuppressesRestyDebugFormatting(t *testing.T) {
-	var encryptedForm url.Values
-
-	encryptedClient := newEAPIRequestTestClient(
-		t,
-		encryptEAPIResponse(t, gzipEAPIResponse(t, []byte(`{"code":200,"data":true}`))),
-		&encryptedForm,
-	)
-	encryptedLogs := &restyLogCounter{}
-	encryptedClient.cli.SetDebug(true).SetLogger(encryptedLogs)
-
-	var encryptedReply eapiTestResponse
-
-	_, err := encryptedClient.Request(
-		context.Background(),
-		"https://music.163.com/eapi/test/debug",
-		&typedEAPIRequest{ID: "encrypted"},
-		&encryptedReply,
-		NewOptions("encrypted-debug").SetEAPI(),
-	)
-	require.NoError(t, err)
-	assert.Zero(t, encryptedLogs.calls)
-
-	var plaintextForm url.Values
-
-	plaintextClient := newEAPIRequestTestClient(t, []byte(`{"code":200,"data":true}`), &plaintextForm)
-	plaintextLogs := &restyLogCounter{}
-	plaintextClient.cli.SetDebug(true).SetLogger(plaintextLogs)
-
-	plaintextRequest := &typedEAPIRequest{ID: "plaintext"}
-	plaintextRequest.SetResponseEncrypted(false)
-
-	var plaintextReply eapiTestResponse
-
-	_, err = plaintextClient.Request(
-		context.Background(),
-		"https://music.163.com/eapi/test/debug",
-		plaintextRequest,
-		&plaintextReply,
-		NewOptions("plaintext-debug").SetEAPI(),
-	)
-	require.NoError(t, err)
-	assert.Positive(t, plaintextLogs.calls)
-}
-
-func TestRequestRedactsMarkedResponseBodyFromDebugLogs(t *testing.T) {
-	const secret = "sensitive-check-token"
-
-	home := t.TempDir()
-	logPath := filepath.Join(home, "api.log")
-	logConfig := &log.Config{App: "test", Format: "text", Level: "debug"}
-	logConfig.Rotate.Filename = logPath
-	logConfig.Rotate.MaxSize = 1
-	logger := log.New(logConfig)
-	client, err := NewClient(&Config{
-		Debug:   true,
-		Timeout: time.Second,
-		HomeDir: home,
-		Cookie: cookie.Config{
-			Filepath: filepath.Join(home, "cookie.json"),
-			Interval: 0,
-		},
-	}, logger)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, client.Close(context.Background()))
-		require.NoError(t, logger.Close())
-	})
-
-	body := encryptEAPIResponse(t, []byte(`{"code":200,"checkToken":"`+secret+`"}`))
-
-	client.SetTransport(testRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode:    http.StatusOK,
-			Header:        make(http.Header),
-			Body:          io.NopCloser(bytes.NewReader(body)),
-			ContentLength: int64(len(body)),
-			Request:       request,
-		}, nil
-	}))
-
-	var reply struct {
-		Code       int    `json:"code"`
-		CheckToken string `json:"checkToken"`
-	}
-
-	_, err = client.Request(
-		context.Background(),
-		"https://music.163.com/eapi/test/sensitive",
-		&typedEAPIRequest{ID: "fixed"},
-		&reply,
-		NewOptions("sensitive-debug").SetEAPI().SetRedactLogs(),
-	)
-	require.NoError(t, err)
-	assert.Equal(t, secret, reply.CheckToken)
-
-	logged, err := os.ReadFile(logPath)
-	require.NoError(t, err)
-	assert.NotContains(t, string(logged), secret)
-	assert.Contains(t, string(logged), "func=sensitive-debug")
-	assert.Contains(t, string(logged), "redacted=true")
-}
-
-func TestUploadRedactsMarkedRestyDebugDump(t *testing.T) {
-	client := newEAPIRequestTestClient(t, []byte(`{}`), nil)
-	debugLogs := &restyLogCounter{}
-	client.cli.SetDebug(true).SetLogger(debugLogs)
-
-	_, err := client.Upload(
-		context.Background(),
-		"https://example.com/sensitive-upload",
-		strings.NewReader("sensitive body"),
-		nil,
-		NewOptions("sensitive-upload").SetMethod(http.MethodPut).SetRedactLogs(),
-		nil,
-	)
-	require.NoError(t, err)
-	assert.Zero(t, debugLogs.calls)
-}
-
-func TestRequestLeavesContentEncodingNegotiationToTransport(t *testing.T) {
-	var (
-		form   url.Values
-		header http.Header
-	)
-
-	client := newEAPIRequestTestClientWithHeaders(t, []byte(`{"code":200,"data":true}`), &form, &header)
-
-	var reply eapiTestResponse
-
-	_, err := client.Request(
-		context.Background(),
-		"https://music.163.com/weapi/test/compression",
-		map[string]string{"id": "fixed"},
-		&reply,
-		NewOptions("compression-negotiation"),
-	)
-	require.NoError(t, err)
-	assert.Empty(t, header.Values("Accept-Encoding"))
 }
 
 func TestRequestEAPINormalizesUntypedPayloads(t *testing.T) {
@@ -993,141 +804,6 @@ func TestRequestEAPIError(t *testing.T) {
 			assertEAPIDefaults(t, decryptEAPIFormPayload(t, form), tt.wantEncrypted)
 		})
 	}
-}
-
-func newEAPIRequestTestClient(t *testing.T, responseBody []byte, capturedForm *url.Values) *Client {
-	t.Helper()
-
-	return newEAPIResponseTestClient(t, http.StatusOK, responseBody, capturedForm)
-}
-
-func newEAPIRequestTestClientWithHeaders(t *testing.T, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
-	t.Helper()
-
-	return newEAPIResponseTestClientWithHeaders(t, http.StatusOK, responseBody, capturedForm, capturedHeader)
-}
-
-func newEAPIResponseTestClient(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values) *Client {
-	t.Helper()
-
-	return newEAPIResponseTestClientWithHeaders(t, statusCode, responseBody, capturedForm, nil)
-}
-
-func newEAPIResponseTestClientWithHeaders(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
-	t.Helper()
-
-	home := t.TempDir()
-	logger := log.New(&log.Config{Level: "error"})
-	client, err := NewClient(&Config{
-		Timeout: time.Second,
-		HomeDir: home,
-		Cookie: cookie.Config{
-			Filepath: filepath.Join(home, "cookie.json"),
-			Interval: 0,
-		},
-	}, logger)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, client.Close(context.Background()))
-		require.NoError(t, logger.Close())
-	})
-
-	client.SetTransport(testRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			return nil, err
-		}
-
-		if capturedHeader != nil {
-			*capturedHeader = request.Header.Clone()
-		}
-
-		if capturedForm != nil {
-			form, err := url.ParseQuery(string(body))
-			if err != nil {
-				return nil, err
-			}
-
-			*capturedForm = form
-		}
-
-		return &http.Response{
-			StatusCode:    statusCode,
-			Header:        make(http.Header),
-			Body:          io.NopCloser(bytes.NewReader(responseBody)),
-			ContentLength: int64(len(responseBody)),
-			Request:       request,
-		}, nil
-	}))
-	return client
-}
-
-func gzipEAPIResponse(t *testing.T, plaintext []byte) []byte {
-	t.Helper()
-
-	var compressed bytes.Buffer
-
-	writer := gzip.NewWriter(&compressed)
-	_, err := writer.Write(plaintext)
-	require.NoError(t, err)
-	require.NoError(t, writer.Close())
-
-	return compressed.Bytes()
-}
-
-func decodeEAPICiphertextFixture(t *testing.T) []byte {
-	t.Helper()
-
-	ciphertext, err := hex.DecodeString(eapiTestResponseCiphertextHex)
-	require.NoError(t, err)
-	return ciphertext
-}
-
-func encryptEAPIResponse(t *testing.T, plaintext []byte) []byte {
-	t.Helper()
-
-	block, err := aes.NewCipher([]byte("e82ckenh8dichen8"))
-	require.NoError(t, err)
-
-	padded, err := crypto.Pkcs7Padding(plaintext, block.BlockSize())
-	require.NoError(t, err)
-
-	return crypto.AesEncryptECB(block, padded)
-}
-
-func decryptEAPIFormPayload(t *testing.T, form url.Values) map[string]json.RawMessage {
-	t.Helper()
-
-	plaintext, err := crypto.EApiDecrypt(form.Get("params"), "hex")
-	require.NoError(t, err)
-
-	parts := strings.Split(string(plaintext), "-36cd479b6b5-")
-	require.Len(t, parts, 3)
-
-	var payload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal([]byte(parts[1]), &payload))
-	return payload
-}
-
-func assertEAPIDefaults(t *testing.T, payload map[string]json.RawMessage, wantEncrypted bool) {
-	t.Helper()
-
-	var (
-		header    string
-		encrypted bool
-	)
-	require.NoError(t, json.Unmarshal(payload["header"], &header))
-	require.NoError(t, json.Unmarshal(payload["e_r"], &encrypted))
-	assert.Equal(t, "{}", header)
-	assert.Equal(t, wantEncrypted, encrypted)
-}
-
-func assertEAPIStringField(t *testing.T, payload map[string]json.RawMessage, name, want string) {
-	t.Helper()
-
-	var got string
-	require.NoError(t, json.Unmarshal(payload[name], &got))
-	assert.Equal(t, want, got)
 }
 
 func TestClientCookieRetrievalAndUnescape(t *testing.T) {
@@ -1633,88 +1309,167 @@ func TestUploadContextCancellation(t *testing.T) {
 	assert.Contains(t, err.Error(), context.Canceled.Error())
 }
 
-// TestJSONKeyShape 覆盖脱敏响应的键路径取证行: 它是 Q3/YunbeiReserveInfo 这类
-// 「正文被 SetRedactLogs 挡掉、但需要知道未映射字段叫什么」场景的唯一取证手段，
-// 因此「绝不出现取值」与两个规模上限都必须钉住。
-func TestJSONKeyShape(t *testing.T) {
-	t.Parallel()
+func newIdentitySeedClient(t *testing.T, cookieFile string) (*Client, *log.Logger) {
+	t.Helper()
 
-	tests := []struct {
-		name string
-		json string
-		want []string
-	}{
-		{
-			name: "nested objects sorted",
-			json: `{"code":200,"data":{"type":"PREV_BOOKED_UNCLAIMED","reserveInfo":{"checkToken":"SECRET"}}}`,
-			want: []string{"code", "data", "data.reserveInfo", "data.reserveInfo.checkToken", "data.type"},
+	logger := log.New(&log.Config{Level: "error"})
+	client, err := NewClient(&Config{
+		Timeout: time.Second,
+		HomeDir: t.TempDir(),
+		Cookie: cookie.Config{
+			Filepath: cookieFile,
+			Interval: 0,
 		},
-		{
-			name: "array elements share paths",
-			json: `{"data":{"list":[{"name":"b","id":1},{"id":2,"name":"a"}]}}`,
-			want: []string{"data", "data.list", "data.list[].id", "data.list[].name"},
+	}, logger)
+	require.NoError(t, err)
+	return client, logger
+}
+
+func newDownloadTestClient(body io.ReadCloser, statusCode int, contentLength int64) *Client {
+	restyClient := resty.New()
+	restyClient.SetTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    statusCode,
+			Header:        make(http.Header),
+			Body:          body,
+			ContentLength: contentLength,
+		}, nil
+	}))
+
+	return &Client{cli: restyClient}
+}
+
+func newEAPIRequestTestClient(t *testing.T, responseBody []byte, capturedForm *url.Values) *Client {
+	t.Helper()
+
+	return newEAPIResponseTestClient(t, http.StatusOK, responseBody, capturedForm)
+}
+
+func newEAPIRequestTestClientWithHeaders(t *testing.T, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
+	t.Helper()
+
+	return newEAPIResponseTestClientWithHeaders(t, http.StatusOK, responseBody, capturedForm, capturedHeader)
+}
+
+func newEAPIResponseTestClient(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values) *Client {
+	t.Helper()
+
+	return newEAPIResponseTestClientWithHeaders(t, statusCode, responseBody, capturedForm, nil)
+}
+
+func newEAPIResponseTestClientWithHeaders(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
+	t.Helper()
+
+	home := t.TempDir()
+	logger := log.New(&log.Config{Level: "error"})
+	client, err := NewClient(&Config{
+		Timeout: time.Second,
+		HomeDir: home,
+		Cookie: cookie.Config{
+			Filepath: filepath.Join(home, "cookie.json"),
+			Interval: 0,
 		},
-		{
-			name: "array sampling limits elements",
-			json: `{"items":[{"first":1},{"second":2},{"third":3}]}`,
-			want: []string{"items", "items[].first", "items[].second"},
-		},
-		{
-			name: "depth capped",
-			json: `{"a":{"b":{"c":{"d":{"e":1}}}}}`,
-			want: []string{"a", "a.b", "a.b.c", "a.b.c.d"},
-		},
-		{
-			name: "scalars only",
-			json: `{"code":200,"message":"ok"}`,
-			want: []string{"code", "message"},
-		},
-		{name: "empty body", json: "", want: nil},
-		{name: "not json", json: `<html>nope</html>`, want: nil},
-		{name: "top level array of scalars", json: `[1,2,3]`, want: nil},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := jsonKeyShape([]byte(tt.json))
-			if len(tt.want) == 0 {
-				assert.Empty(t, got)
-				return
-			}
-
-			assert.Equal(t, tt.want, strings.Split(got, ","))
-		})
-	}
-
-	t.Run("values never leak", func(t *testing.T) {
-		t.Parallel()
-
-		got := jsonKeyShape([]byte(`{"data":{"checkToken":"SUPERSECRET","reqId":"REQ-ID-VALUE","amounts":[7]}}`))
-		assert.NotContains(t, got, "SUPERSECRET")
-		assert.NotContains(t, got, "REQ-ID-VALUE")
-		assert.NotContains(t, got, "7")
+	}, logger)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, client.Close(context.Background()))
+		require.NoError(t, logger.Close())
 	})
 
-	t.Run("key count capped", func(t *testing.T) {
-		t.Parallel()
-
-		var body strings.Builder
-
-		body.WriteString(`{"data":{`)
-
-		for index := range jsonShapeMaxKeys + 20 {
-			if index > 0 {
-				body.WriteString(",")
-			}
-
-			fmt.Fprintf(&body, `"k%03d":{}`, index)
+	client.SetTransport(testRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
 		}
 
-		body.WriteString("}}")
+		if capturedHeader != nil {
+			*capturedHeader = request.Header.Clone()
+		}
 
-		got := jsonKeyShape([]byte(body.String()))
-		assert.Len(t, strings.Split(got, ","), jsonShapeMaxKeys)
-	})
+		if capturedForm != nil {
+			form, err := url.ParseQuery(string(body))
+			if err != nil {
+				return nil, err
+			}
+
+			*capturedForm = form
+		}
+
+		return &http.Response{
+			StatusCode:    statusCode,
+			Header:        make(http.Header),
+			Body:          io.NopCloser(bytes.NewReader(responseBody)),
+			ContentLength: int64(len(responseBody)),
+			Request:       request,
+		}, nil
+	}))
+	return client
+}
+
+func gzipEAPIResponse(t *testing.T, plaintext []byte) []byte {
+	t.Helper()
+
+	var compressed bytes.Buffer
+
+	writer := gzip.NewWriter(&compressed)
+	_, err := writer.Write(plaintext)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	return compressed.Bytes()
+}
+
+func decodeEAPICiphertextFixture(t *testing.T) []byte {
+	t.Helper()
+
+	ciphertext, err := hex.DecodeString(eapiTestResponseCiphertextHex)
+	require.NoError(t, err)
+	return ciphertext
+}
+
+func encryptEAPIResponse(t *testing.T, plaintext []byte) []byte {
+	t.Helper()
+
+	block, err := aes.NewCipher([]byte("e82ckenh8dichen8"))
+	require.NoError(t, err)
+
+	padded, err := crypto.Pkcs7Padding(plaintext, block.BlockSize())
+	require.NoError(t, err)
+
+	return crypto.AesEncryptECB(block, padded)
+}
+
+func decryptEAPIFormPayload(t *testing.T, form url.Values) map[string]json.RawMessage {
+	t.Helper()
+
+	plaintext, err := crypto.EApiDecrypt(form.Get("params"), "hex")
+	require.NoError(t, err)
+
+	parts := strings.Split(string(plaintext), "-36cd479b6b5-")
+	require.Len(t, parts, 3)
+
+	var payload map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(parts[1]), &payload))
+	return payload
+}
+
+func assertEAPIDefaults(t *testing.T, payload map[string]json.RawMessage, wantEncrypted bool) {
+	t.Helper()
+
+	var (
+		header    string
+		encrypted bool
+	)
+	require.NoError(t, json.Unmarshal(payload["header"], &header))
+	require.NoError(t, json.Unmarshal(payload["e_r"], &encrypted))
+	assert.Equal(t, "{}", header)
+	assert.Equal(t, wantEncrypted, encrypted)
+}
+
+func assertEAPIStringField(t *testing.T, payload map[string]json.RawMessage, name, want string) {
+	t.Helper()
+
+	var got string
+	require.NoError(t, json.Unmarshal(payload[name], &got))
+	assert.Equal(t, want, got)
 }

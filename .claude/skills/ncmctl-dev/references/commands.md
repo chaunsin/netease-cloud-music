@@ -128,7 +128,7 @@ The flag is retained for compatibility but tag writing is not implemented. Do no
 
 ### `crypto encrypt`
 
-`--kind` selects the protocol (WEAPI, EAPI, Linux, XEAPI). Unknown `--kind` values must fail before sending any request. HAR input may contain secrets; apply `SetRedactLogs()` to any endpoint that emits them. Direct XEAPI encryption requires an explicit session key — do not infer it from persisted state.
+`--kind` selects the protocol (WEAPI, EAPI, Linux, XEAPI). Unknown `--kind` values must fail before sending any request. Direct XEAPI encryption requires an explicit session key — do not infer it from persisted state.
 
 ### `crypto decrypt`
 

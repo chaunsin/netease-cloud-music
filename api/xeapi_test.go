@@ -411,19 +411,6 @@ func TestXeapiSyncRoundTripYAML(t *testing.T) {
 	assert.Equal(t, want, reader.xeapiStateResult)
 }
 
-func testXeapiState() xeapiStateResult {
-	return xeapiStateResult{
-		PublicKeyState: ncmcrypto.XeapiPublicKeyState{
-			PublicKey:      "public-key",
-			Version:        "v1",
-			NextUpdateTime: 4102444800000,
-			SK:             "server-key",
-			DeviceID:       "device-a",
-		},
-		Session: ncmcrypto.XeapiSession{ID: "session-id", Key: "0123456789abcdef"},
-	}
-}
-
 func TestXeapiSyncSkipsIncompleteState(t *testing.T) {
 	t.Run("does not create a file", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "xeapi.yaml")
@@ -859,23 +846,6 @@ func TestXeapiRefreshOutsideProtocolCookieDomainKeepsAndroidOSFallback(t *testin
 	assert.Equal(t, 2, calls)
 }
 
-func assertXEAPIIdentityHeaders(t *testing.T, headers http.Header, want map[string]string) {
-	t.Helper()
-
-	for _, name := range []string{
-		"X-Appver", "X-Buildver", "X-Channel", "X-DeviceId", "X-SDeviceId",
-		"X-Mobilename", "X-Os", "X-Osver", "X-Music-U",
-	} {
-		wantValue, ok := want[name]
-		if !ok {
-			assert.Empty(t, headers.Values(name), "%s should not be sent", name)
-			continue
-		}
-
-		assert.Equal(t, []string{wantValue}, headers.Values(name), name)
-	}
-}
-
 func TestXeapiResponseSessionUpdate(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -1052,4 +1022,34 @@ func newOfflineXeapiClient(t *testing.T) *Client {
 		SK:             "8PZfbIFA1779944463972",
 	}
 	return client
+}
+
+func testXeapiState() xeapiStateResult {
+	return xeapiStateResult{
+		PublicKeyState: ncmcrypto.XeapiPublicKeyState{
+			PublicKey:      "public-key",
+			Version:        "v1",
+			NextUpdateTime: 4102444800000,
+			SK:             "server-key",
+			DeviceID:       "device-a",
+		},
+		Session: ncmcrypto.XeapiSession{ID: "session-id", Key: "0123456789abcdef"},
+	}
+}
+
+func assertXEAPIIdentityHeaders(t *testing.T, headers http.Header, want map[string]string) {
+	t.Helper()
+
+	for _, name := range []string{
+		"X-Appver", "X-Buildver", "X-Channel", "X-DeviceId", "X-SDeviceId",
+		"X-Mobilename", "X-Os", "X-Osver", "X-Music-U",
+	} {
+		wantValue, ok := want[name]
+		if !ok {
+			assert.Empty(t, headers.Values(name), "%s should not be sent", name)
+			continue
+		}
+
+		assert.Equal(t, []string{wantValue}, headers.Values(name), name)
+	}
 }

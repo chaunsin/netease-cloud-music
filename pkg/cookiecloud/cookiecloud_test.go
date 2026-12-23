@@ -62,123 +62,6 @@ var (
 	}
 )
 
-// fakeServer https://github.com/easychen/CookieCloud/blob/master/api/app.js
-func fakeServer(t *testing.T, now time.Time) *httptest.Server {
-	t.Helper()
-
-	mux := http.NewServeMux()
-
-	// 模拟/push接口
-	mux.HandleFunc("/update", func(w http.ResponseWriter, r *http.Request) {
-		// 验证请求方法
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-
-		var req Body
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(err.Error()))
-			return
-		}
-
-		if req.Uuid == "" || req.Encrypted == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte("Bad Request"))
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-
-		if err := json.NewEncoder(w).Encode(PushResp{Action: "done"}); err != nil {
-			t.Errorf("json.NewEncoder() error = %v", err)
-		}
-	})
-
-	// 模拟/get接口
-	mux.HandleFunc("/get/{uuid}", func(w http.ResponseWriter, r *http.Request) {
-		uuid := r.PathValue("uuid")
-		// fmt.Println("uuid:", uuid)
-		if uuid == "" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-
-		if r.Method != http.MethodPost && r.Method != http.MethodGet {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-
-		var req struct {
-			Password string `json:"password"`
-		}
-
-		if err := r.ParseForm(); err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-
-		data, err := io.ReadAll(r.Body)
-		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-
-		if len(data) > 0 {
-			if err := json.Unmarshal(data, &req); err != nil {
-				http.Error(w, "Decode: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-		}
-
-		cookie, ok := database[uuid]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-
-		cookie.UpdateTime = now
-
-		// 不为空则走解密逻辑
-		if req.Password == "" {
-			data, err := json.Marshal(cookie)
-			if err != nil {
-				http.Error(w, "Marshal: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
-
-			keyPassword := Md5String(uuid, "-", password)[:16]
-
-			encrypt, err = Encrypt(keyPassword, string(data))
-			if err != nil {
-				http.Error(w, "Encrypt: "+err.Error(), http.StatusInternalServerError)
-				return
-			}
-
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-
-			if err := json.NewEncoder(w).Encode(Body{
-				Uuid:      uuid,
-				Encrypted: encrypt,
-			}); err != nil {
-				t.Errorf("json.NewEncoder() error = %v", err)
-			}
-		} else {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			// 服务端解密逻辑
-			if err := json.NewEncoder(w).Encode(cookie); err != nil {
-				t.Errorf("json.NewEncoder() error = %v", err)
-			}
-		}
-	})
-
-	return httptest.NewServer(mux)
-}
-
 // GODEBUG=httpmuxgo121=0 go test -v -run TestClient_Get.
 func TestClient_Get(t *testing.T) {
 	now := time.Now().UTC()
@@ -342,4 +225,121 @@ func TestClient_Push(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fakeServer https://github.com/easychen/CookieCloud/blob/master/api/app.js
+func fakeServer(t *testing.T, now time.Time) *httptest.Server {
+	t.Helper()
+
+	mux := http.NewServeMux()
+
+	// 模拟/push接口
+	mux.HandleFunc("/update", func(w http.ResponseWriter, r *http.Request) {
+		// 验证请求方法
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req Body
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(err.Error()))
+			return
+		}
+
+		if req.Uuid == "" || req.Encrypted == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("Bad Request"))
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+
+		if err := json.NewEncoder(w).Encode(PushResp{Action: "done"}); err != nil {
+			t.Errorf("json.NewEncoder() error = %v", err)
+		}
+	})
+
+	// 模拟/get接口
+	mux.HandleFunc("/get/{uuid}", func(w http.ResponseWriter, r *http.Request) {
+		uuid := r.PathValue("uuid")
+		// fmt.Println("uuid:", uuid)
+		if uuid == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		if r.Method != http.MethodPost && r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req struct {
+			Password string `json:"password"`
+		}
+
+		if err := r.ParseForm(); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+
+		if len(data) > 0 {
+			if err := json.Unmarshal(data, &req); err != nil {
+				http.Error(w, "Decode: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+
+		cookie, ok := database[uuid]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		cookie.UpdateTime = now
+
+		// 不为空则走解密逻辑
+		if req.Password == "" {
+			data, err := json.Marshal(cookie)
+			if err != nil {
+				http.Error(w, "Marshal: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+
+			keyPassword := Md5String(uuid, "-", password)[:16]
+
+			encrypt, err = Encrypt(keyPassword, string(data))
+			if err != nil {
+				http.Error(w, "Encrypt: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+
+			if err := json.NewEncoder(w).Encode(Body{
+				Uuid:      uuid,
+				Encrypted: encrypt,
+			}); err != nil {
+				t.Errorf("json.NewEncoder() error = %v", err)
+			}
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			// 服务端解密逻辑
+			if err := json.NewEncoder(w).Encode(cookie); err != nil {
+				t.Errorf("json.NewEncoder() error = %v", err)
+			}
+		}
+	})
+
+	return httptest.NewServer(mux)
 }

@@ -161,7 +161,7 @@ func (c *Curl) execute(ctx context.Context, args []string) error {
 	}
 
 	if !resp[1].IsNil() {
-		responseErr, ok := resp[1].Interface().(error)
+		responseErr, ok := reflect.TypeAssert[error](resp[1])
 		if !ok {
 			return fmt.Errorf("method %s returned non-error value %T", c.opts.Method, resp[1].Interface())
 		}

@@ -100,8 +100,7 @@ func TestEAPIRequestTypesEmbedCommon(t *testing.T) {
 		t.Run(requestType.Name(), func(t *testing.T) {
 			var hasCommon bool
 
-			for i := range requestType.NumField() {
-				field := requestType.Field(i)
+			for field := range requestType.Fields() {
 				if field.Anonymous && field.Type == commonType {
 					hasCommon = true
 					continue

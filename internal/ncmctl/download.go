@@ -35,10 +35,6 @@ const (
 	barTemplate = `{{string . "prefix"}} {{ bar . (blue "[") (green "-") (cycle . "↖" "↗" "↘" "↙" ) " " (blue "]") }} {{counters . "%s/%s"}} {{percent . "%6.2f%%"}}`
 )
 
-func fixedWidthName(s string, width int) string {
-	return runewidth.FillRight(runewidth.Truncate(s, width, "..."), width)
-}
-
 type DownloadOpts struct {
 	Output      string // 输出目录
 	Parallel    int64  // 并发下载数量
@@ -639,4 +635,8 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 		return fmt.Errorf("chmod: %w", err)
 	}
 	return nil
+}
+
+func fixedWidthName(s string, width int) string {
+	return runewidth.FillRight(runewidth.Truncate(s, width, "..."), width)
 }

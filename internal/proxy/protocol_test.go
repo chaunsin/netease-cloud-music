@@ -1112,6 +1112,29 @@ func TestDecodeXEAPIResponseInnerGzipHonorsLimit(t *testing.T) {
 	}
 }
 
+func TestIsHex(t *testing.T) {
+	tests := []struct {
+		input string
+		want  bool
+	}{
+		{input: "00aAFF", want: true},
+		{input: " 00aa\n", want: true},
+		{input: "0"},
+		{input: "x0"},
+		{},
+	}
+	for _, test := range tests {
+		input, want := test.input, test.want
+		if got := isHex([]byte(input)); got != want {
+			t.Errorf("isHex(%q) = %v, want %v", input, got, want)
+		}
+	}
+
+	if _, err := hex.DecodeString("00aAFF"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func encryptXEAPIRequestForProxy(t *testing.T, request *ncmcrypto.XeapiEncryptRequest, session ncmcrypto.XeapiSession) url.Values {
 	t.Helper()
 
@@ -1176,27 +1199,4 @@ func encryptEAPIResponseForTest(t *testing.T, plaintext []byte) []byte {
 		t.Fatal(err)
 	}
 	return ncmcrypto.AesEncryptECB(block, padded)
-}
-
-func TestIsHex(t *testing.T) {
-	tests := []struct {
-		input string
-		want  bool
-	}{
-		{input: "00aAFF", want: true},
-		{input: " 00aa\n", want: true},
-		{input: "0"},
-		{input: "x0"},
-		{},
-	}
-	for _, test := range tests {
-		input, want := test.input, test.want
-		if got := isHex([]byte(input)); got != want {
-			t.Errorf("isHex(%q) = %v, want %v", input, got, want)
-		}
-	}
-
-	if _, err := hex.DecodeString("00aAFF"); err != nil {
-		t.Fatal(err)
-	}
 }

@@ -22,44 +22,6 @@ const (
 	fatalLogFileEnv = "NCMCTL_LOG_FATAL_LOG_FILE"
 )
 
-func newTestLogger(t *testing.T, level string) (*Logger, string) {
-	t.Helper()
-
-	filename := filepath.Join(t.TempDir(), "ncmctl.log")
-	previous := GetDefault()
-	logger := New(&Config{
-		App:    "test",
-		Format: "json",
-		Level:  level,
-		Rotate: lumberjack.Logger{Filename: filename},
-	})
-	SetDefault(logger)
-
-	t.Cleanup(func() {
-		SetDefault(previous)
-
-		if err := logger.Close(); err != nil {
-			t.Errorf("close test logger: %v", err)
-		}
-	})
-
-	return logger, filename
-}
-
-func readTestLog(t *testing.T, logger *Logger, filename string) string {
-	t.Helper()
-
-	if err := logger.Close(); err != nil {
-		t.Fatalf("close test logger: %v", err)
-	}
-
-	data, err := os.ReadFile(filename)
-	if err != nil {
-		t.Fatalf("read test log: %v", err)
-	}
-	return string(data)
-}
-
 func TestLogFunctionsRespectConfiguredLevel(t *testing.T) {
 	logger, filename := newTestLogger(t, "info")
 
@@ -244,4 +206,42 @@ func TestFatalExits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newTestLogger(t *testing.T, level string) (*Logger, string) {
+	t.Helper()
+
+	filename := filepath.Join(t.TempDir(), "ncmctl.log")
+	previous := GetDefault()
+	logger := New(&Config{
+		App:    "test",
+		Format: "json",
+		Level:  level,
+		Rotate: lumberjack.Logger{Filename: filename},
+	})
+	SetDefault(logger)
+
+	t.Cleanup(func() {
+		SetDefault(previous)
+
+		if err := logger.Close(); err != nil {
+			t.Errorf("close test logger: %v", err)
+		}
+	})
+
+	return logger, filename
+}
+
+func readTestLog(t *testing.T, logger *Logger, filename string) string {
+	t.Helper()
+
+	if err := logger.Close(); err != nil {
+		t.Fatalf("close test logger: %v", err)
+	}
+
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatalf("read test log: %v", err)
+	}
+	return string(data)
 }

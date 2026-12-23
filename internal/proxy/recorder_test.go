@@ -54,29 +54,6 @@ func (w *blockingWriter) unblock() {
 	}
 }
 
-func recordTestRequest(recorder *recorder, state *captureState) {
-	state.requestRecord, state.requestDecoded = newRequestRecord(state.requestURL)
-	recorder.finishRequest(state.requestRecord, state)
-}
-
-func flushRecorder(recorder *recorder, timeout time.Duration) bool {
-	done := make(chan struct{})
-
-	if recorder == nil || timeout <= 0 || !recorder.submit(func() { close(done) }) {
-		return false
-	}
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-done:
-		return true
-	case <-timer.C:
-		return false
-	}
-}
-
 func TestRecorderQueueDoesNotBlockRequestCapture(t *testing.T) {
 	writer := &blockingWriter{started: make(chan struct{}), release: make(chan struct{})}
 	recorder := newRecorder(writer, 1024, false)
@@ -682,4 +659,27 @@ func TestRecorderRedactsXeapiSessionID(t *testing.T) {
 			t.Fatalf("expected raw sessionID when showSensitive is true, got: %s", out)
 		}
 	})
+}
+
+func recordTestRequest(recorder *recorder, state *captureState) {
+	state.requestRecord, state.requestDecoded = newRequestRecord(state.requestURL)
+	recorder.finishRequest(state.requestRecord, state)
+}
+
+func flushRecorder(recorder *recorder, timeout time.Duration) bool {
+	done := make(chan struct{})
+
+	if recorder == nil || timeout <= 0 || !recorder.submit(func() { close(done) }) {
+		return false
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
 }

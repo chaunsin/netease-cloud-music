@@ -2298,7 +2298,8 @@ func TestMITMHandshakeTimeoutAfterCompleteClientHello(t *testing.T) {
 				}()
 
 				select {
-				case <-readDone:
+				case readErr := <-readDone:
+					require.NoError(t, readErr)
 					require.Less(t, time.Since(started), 800*time.Millisecond)
 				case <-time.After(2 * time.Second):
 					t.Fatal("stalled TLS handshake was not closed")

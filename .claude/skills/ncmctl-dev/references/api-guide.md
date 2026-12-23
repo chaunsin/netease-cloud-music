@@ -104,10 +104,6 @@ opts.SetHeader("key", "value")
 opts.SetCookies(cookies...)
 ```
 
-Endpoints whose headers or decoded response contain a secret use `SetRedactLogs()`.
-The request still decodes normally, but Resty dumps are disabled and protocol-aware
-debug logs emit only the function name, status, and byte count.
-
 Code that previously assigned the removed `Options.Cookies` field must migrate to `SetCookies`.
 
 For one logical request, Cookie precedence is `Options.SetCookies > URL-scoped persistent Jar > protocol defaults`. `Options.SetHeader` and `Options.SetHeaders` intentionally ignore `Cookie`; callers must use `SetCookies`. Same-name option Cookies use the last value, and only that value is sent. Invalid option or Jar Cookies fail before transport without exposing their values in the error. The original request Header contains only Options Cookies; Jar, protocol defaults, and frozen identity are added at each `RoundTrip`. After XEAPI URL rewriting, `Request` freezes only the Cookie values used by CSRF, protocol headers, and encrypted identity; ordinary Jar Cookies are read again before every physical send. This keeps protocol identity consistent across retries without modifying the caller's options or business payload. Cookie defaults are only sent to `music.163.com` and its subdomains; redirects otherwise retain the standard `net/http` header-copy behavior while the transport re-evaluates URL-scoped Jar cookies at every hop. As in Go 1.26's `net/http.Client`, a non-empty custom `Host` replaces the URL authority for Cookie Jar lookup, protocol-default scoping, and response writeback; it does not change the transport URL or the route authenticated by EAPI/XEAPI encryption.

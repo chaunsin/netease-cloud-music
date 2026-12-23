@@ -21,7 +21,7 @@ description: >-
 4. Trace the nearest implementation, callers, tests, and public contract before editing. For protocol behavior, see the evidence requirements in `references/protocols.md`; derive behavior from source, captures, or fixed vectors — not symptoms or guesses.
 5. Reuse existing types and patterns and keep behavior stable unless requested otherwise. Before deleting, prove usage and remove associated exports, references, tests, and documentation.
 6. Return errors with enough context to locate the failed operation. Log only at cleanup or asynchronous boundaries where an error cannot be returned.
-7. Validate the smallest safe scope described by the selected route or nearest tests, then apply the root completion checklist (compile, tests + race, lint — see `AGENTS.md` § 完成检查).
+7. Validate the smallest safe scope described by the selected route or nearest tests, then apply the root completion checklist (compile, tests + race, `make lint` with the pinned `.golangci-version` — see `AGENTS.md` § 完成检查 and § golangci-lint 操作谨记).
 
 ## Reference routing
 
@@ -38,7 +38,7 @@ The rows below are the primary routing targets. The last two rows in the "Verify
 | Verify user-facing flags, examples, config, proxy, or debugging behavior | *(user skill)* `skills/ncmctl/references/commands.md` and freshly built Cobra help |
 | Verify installation, login, logout, or authentication behavior | *(user skill)* `skills/ncmctl/references/install-and-login.md` and freshly built Cobra help |
 | Change the user Skill quick reference or safety boundaries | *(user skill)* `skills/ncmctl/SKILL.md` |
-| Change build, CI, dependencies, release files, or an unmatched package | Root guidance, then the nearest implementation and tests; use `Makefile`, `go.mod`, or `.github/` only as applicable |
+| Change build, CI, lint config, dependencies, release files, or an unmatched package | Root guidance, then the nearest implementation and tests; use `Makefile`, `.golangci-version`, `.golangci.yaml`, `go.mod`, or `.github/` only as applicable |
 
 **Cross-cutting examples:** read `commands.md` + `configuration.md` for root bootstrap; `proxy.md` + `protocols.md` for proxy decoding; `configuration.md` + `api-guide.md` for CookieCloud transport.
 
@@ -47,6 +47,6 @@ The rows below are the primary routing targets. The last two rows in the "Verify
 ## Evidence by task
 
 - Treat source plus focused tests as the current implementation contract.
-- Treat generated Cobra help, `Makefile`, `go.mod`, and `config/config.yaml` as executable documentation sources for their respective surfaces.
+- Treat generated Cobra help, `Makefile`, `.golangci-version`, `.golangci.yaml`, `go.mod`, and `config/config.yaml` as executable documentation sources for their respective surfaces.
 - For protocol compatibility claims, require captures or independently sourced fixed vectors; see `references/protocols.md` § Evidence requirements for details.
 - Update only documentation directly affected by the requested behavior. Report unrelated drift instead of broadening scope.

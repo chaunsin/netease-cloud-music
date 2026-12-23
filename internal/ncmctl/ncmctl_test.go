@@ -36,22 +36,6 @@ func (fakeScheduledCommand) validate() error {
 	return nil
 }
 
-func commandByPath(t *testing.T, path []string) *cobra.Command {
-	t.Helper()
-
-	root := New().cmd
-
-	if len(path) == 0 {
-		return root
-	}
-
-	command, _, err := root.Find(path)
-	require.NoError(t, err)
-	require.Equal(t, "ncmctl "+strings.Join(path, " "), command.CommandPath())
-
-	return command
-}
-
 func TestCommandHelpContract(t *testing.T) {
 	t.Parallel()
 
@@ -401,4 +385,20 @@ func TestCloseAndRemoveLogoutState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func commandByPath(t *testing.T, path []string) *cobra.Command {
+	t.Helper()
+
+	root := New().cmd
+
+	if len(path) == 0 {
+		return root
+	}
+
+	command, _, err := root.Find(path)
+	require.NoError(t, err)
+	require.Equal(t, "ncmctl "+strings.Join(path, " "), command.CommandPath())
+
+	return command
 }
