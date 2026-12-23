@@ -19,6 +19,9 @@ jobs:
   test:
     if: ${{ github.repository == 'chaunsin/netease-cloud-music' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -32,6 +35,17 @@ jobs:
 
       - name: Run tests
         run: make test
+
+      - name: Generate coverage report
+        run: go test -covermode=atomic -coverprofile=coverage.out ./...
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@2320916714171c258d01dbd81040d64d798c6f8e # v7.1.1
+        with:
+          files: ./coverage.out
+          flags: unittests
+          name: codecov-umbrella
+          use_oidc: true
 
   lint:
     if: ${{ github.repository == 'chaunsin/netease-cloud-music' }}

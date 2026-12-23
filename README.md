@@ -1,6 +1,6 @@
 # 🎵 netease-cloud-music
 
-[![GoDoc](https://godoc.org/github.com/chaunsin/netease-cloud-music?status.svg)](https://godoc.org/github.com/chaunsin/netease-cloud-music) [![ci](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml/badge.svg)](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml)
+[![GoDoc](https://godoc.org/github.com/chaunsin/netease-cloud-music?status.svg)](https://godoc.org/github.com/chaunsin/netease-cloud-music) [![ci](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml/badge.svg)](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml) [![coverage](https://codecov.io/gh/chaunsin/netease-cloud-music/branch/master/graph/badge.svg)](https://codecov.io/gh/chaunsin/netease-cloud-music)
 
 > 🚀 网易云音乐 Golang API 接口 + 命令行工具套件 + 一键完成每日任务
 
@@ -34,10 +34,9 @@
 ### 📋 每日任务
 
 - [x] 统一调度每日任务（签到、云贝任务、音乐合伙人、刷歌、每日推歌和乐迷团）
-- [x] 独立云贝任务命令，支持只读状态、显式任务选择、可恢复互动、小众歌曲和日推播放；缺少稳定服务端身份的任务会安全跳过
 - [x] 每日推歌挑战赛, 支持自动发布动态、参与报名、抽奖(可配是否自动删除动态以及抽奖)
 - [x] 乐迷团每日任务，支持自动发现已加入的乐迷团、只读状态查询、一次性执行和定时调度；执行模式可能点赞并发布公开动态，动态默认保留
-- [x] 云贝签到（支持自动领取签到奖励）
+- [x] 云贝中心任务自动化命令，支持只读状态、显式任务选择、签到、预约、任务状态查询、已完成任务领奖，以及部分浏览、关注、收藏、点赞、小众歌曲播放和图文发布任务；身份或计数链路未稳定取证的任务只展示并安全跳过
 - [x] "音乐合伙人"自动测评
   - 5 首基础歌曲 + 2~7 首随机额外歌曲测评（不包含"歌曲推荐"测评）
   - 2025 年 3 月 [公告](https://music.163.com/#/event?id=30336457500&uid=7872690377) | [规则](https://y.music.163.com/g/yida/9fecf6a378be49a7a109ae9befb1b8d3)
