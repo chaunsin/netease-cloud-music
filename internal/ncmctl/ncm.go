@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/cheggaaa/pb/v3"
 	"github.com/spf13/cobra"
@@ -102,8 +103,9 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 	}
 
 	var (
-		sema = semaphore.NewWeighted(c.opts.Parallel)
-		bar  = pb.Full.Start64(int64(len(fileList)))
+		sema   = semaphore.NewWeighted(c.opts.Parallel)
+		bar    = pb.Full.Start64(int64(len(fileList)))
+		failed atomic.Int64
 	)
 	defer bar.Finish()
 
@@ -113,10 +115,12 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 		}
 
 		go func(file string) {
+			// 先注册释放, 保证 recover 里的 failed 计数在信号量释放之前完成.
+			defer sema.Release(1)
 			defer func() {
-				sema.Release(1)
-
 				if x := recover(); x != nil {
+					failed.Add(1)
+
 					stack := string(debug.Stack())
 					c.cmd.Printf("decode fail [%s]: %v, stack: %v\n", file, x, stack)
 					c.l.Errorf("decode fail [%s]: %v, stack:%v", file, x, stack)
@@ -124,6 +128,8 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 			}()
 
 			if err := c.decode(file); err != nil {
+				failed.Add(1)
+
 				c.cmd.Printf("decode[%s]: %v\n", file, err)
 				c.l.Errorf("decode[%s]: %v", file, err)
 				return
@@ -135,6 +141,10 @@ func (c *NCM) execute(ctx context.Context, input []string) error {
 
 	if err := sema.Acquire(ctx, c.opts.Parallel); err != nil {
 		return fmt.Errorf("wait: %w", err)
+	}
+
+	if n := failed.Load(); n > 0 {
+		return fmt.Errorf("%d of %d files failed to decode", n, len(fileList))
 	}
 	return nil
 }
@@ -216,23 +226,14 @@ func (c *NCM) decode(filename string) error {
 		}
 	}()
 
-	var (
-		meta   = _ncm.Metadata()
-		format string
-	)
-	switch meta.GetType() {
-	case ncm.MetadataTypeMusic:
-		format = meta.GetMusic().Format
-	case ncm.MetadataTypeDJ:
-		format = meta.GetDJ().MainMusic.Format
-	}
+	meta := _ncm.Metadata()
 
 	var (
 		_filename = filepath.Base(filename)
 		ext       = filepath.Ext(_filename)
 		name      = utils.Filename(strings.TrimSuffix(_filename, ext), "_")
-		extend    = utils.Ternary(format == "", strings.TrimPrefix(ext, "."), format)
-		dest      = filepath.Join(c.opts.Output, name+"."+extend)
+		// 元数据中的 format 来自文件内容, 输出扩展名与标签写入统一使用 AudioFormat 的结果.
+		extend = meta.AudioFormat()
 	)
 
 	if mkdirErr := utils.MkdirIfNotExist(c.opts.Output, 0o755); mkdirErr != nil {
@@ -243,34 +244,36 @@ func (c *NCM) decode(filename string) error {
 	if err != nil {
 		return fmt.Errorf("CreateTemp: %w", err)
 	}
+
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
 	defer tmp.Close()
 
-	c.l.Debugf("tempdir: %s", tmp.Name())
+	c.l.Debugf("tempdir: %s", tmpName)
 
 	if err := _ncm.DecodeMusic(tmp); err != nil {
-		_ = os.Remove(tmp.Name())
 		return fmt.Errorf("DecodeMusic: %w", err)
+	}
+
+	// 显式关闭文件, 避免 Windows 上标签写入与重命名时文件被占用.
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
 	}
 
 	// 设置歌曲tag相关信息
 	if !c.opts.Tag {
-		if err := tag.NewFromNCM(_ncm.NCM, tmp.Name()); err != nil {
-			_ = os.Remove(tmp.Name())
+		if err := tag.NewFromNCM(_ncm.NCM, tmpName); err != nil {
 			return fmt.Errorf("NewFromNCM: %w", err)
 		}
 	}
 
-	for i := 1; utils.FileExists(dest); i++ {
-		dest = filepath.Join(c.opts.Output, fmt.Sprintf("%s(%d).%s", name, i, extend))
-	}
-	// 显示关闭文件避免Windows系统无法重命名错误:The process cannot access the file because it is being used by another process
-	if err := tmp.Close(); err != nil {
-		c.l.Errorf("close %s file err: %s", tmp.Name(), err)
-		_ = os.Remove(tmp.Name())
+	dest, reserveErr := reserveOutputPath(c.opts.Output, name, extend)
+	if reserveErr != nil {
+		return fmt.Errorf("reserve output: %w", reserveErr)
 	}
 
-	if err := os.Rename(tmp.Name(), dest); err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := os.Rename(tmpName, dest); err != nil {
+		_ = os.Remove(dest)
 		return fmt.Errorf("rename: %w", err)
 	}
 

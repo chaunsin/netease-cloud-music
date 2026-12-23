@@ -14,6 +14,13 @@ import (
 	"os"
 )
 
+const (
+	// maxKeyLen 限制 NCM 文件中声明的密钥长度, 避免恶意长度字段导致的大块内存分配.
+	maxKeyLen = 1 << 20
+	// maxMetaLen 限制 NCM 文件中声明的元数据长度, 避免恶意长度字段导致的大块内存分配.
+	maxMetaLen = 16 << 20
+)
+
 // IsNCMFile check whether the file is ncm file.
 func IsNCMFile(rs io.ReadSeeker) error {
 	if rs == nil {
@@ -61,9 +68,13 @@ func decodeKey(rs io.ReadSeeker) ([]byte, error) {
 		return nil, err
 	}
 
+	if keyLen > maxKeyLen {
+		return nil, fmt.Errorf("invalid ncm key length: %d", keyLen)
+	}
+
 	keyData := make([]byte, keyLen)
-	if _, readErr := rs.Read(keyData); readErr != nil {
-		return nil, readErr
+	if _, readErr := io.ReadFull(rs, keyData); readErr != nil {
+		return nil, fmt.Errorf("read key: %w", readErr)
 	}
 
 	for i := range keyData {
@@ -76,6 +87,9 @@ func decodeKey(rs io.ReadSeeker) ([]byte, error) {
 		return nil, err
 	}
 	// deKeyData[:17] = len("neteasecloudmusic") = 17
+	if len(deKeyData) <= 17 {
+		return nil, fmt.Errorf("invalid ncm key length: %d", len(deKeyData))
+	}
 	return buildKeyBox(deKeyData[17:]), nil
 }
 
@@ -114,6 +128,10 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 	metaLen, err := readUint32(metaBuf, rs)
 	if err != nil {
 		return nil, fmt.Errorf("readUint32.metaBuf: %w", err)
+	}
+
+	if metaLen > maxMetaLen {
+		return nil, fmt.Errorf("invalid ncm metadata length: %d", metaLen)
 	}
 
 	var meta Metadata
@@ -177,7 +195,7 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 	}
 
 	metadata := make([]byte, metaLen)
-	if _, err = rs.Read(metadata); err != nil {
+	if _, err = io.ReadFull(rs, metadata); err != nil {
 		return nil, fmt.Errorf("read.metadata: %w", err)
 	}
 
@@ -186,10 +204,18 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 	}
 
 	// 22 = len(`163 key(Don't modify):`)
+	if len(metadata) < 22 {
+		return nil, fmt.Errorf("invalid ncm metadata length: %d", len(metadata))
+	}
+
 	modifyData := make([]byte, base64.StdEncoding.DecodedLen(len(metadata)-22))
-	if _, err = base64.StdEncoding.Decode(modifyData, metadata[22:]); err != nil {
+
+	n, err := base64.StdEncoding.Decode(modifyData, metadata[22:])
+	if err != nil {
 		return nil, fmt.Errorf("base64.Decode: %w", err)
 	}
+
+	modifyData = modifyData[:n]
 	// fmt.Println("modifyData length:", len(modifyData))
 
 	data, err := decryptAes128Ecb(aesModifyKey, fixBlockSize(modifyData))
@@ -208,9 +234,17 @@ func DecodeMeta(rs io.ReadSeeker) (*Metadata, error) {
 		if err := json.Unmarshal(after, &meta.music); err != nil {
 			return nil, fmt.Errorf("json.Unmarshal.music: %w", err)
 		}
+
+		if !hasMusicMetadata(meta.music) {
+			return nil, errors.New("empty ncm metadata")
+		}
 	case MetadataTypeDJ:
 		if err := json.Unmarshal(after, &meta.dj); err != nil {
 			return nil, fmt.Errorf("json.Unmarshal.dj: %w", err)
+		}
+
+		if !hasDJMetadata(meta.dj) {
+			return nil, errors.New("empty ncm metadata")
 		}
 	default:
 		return nil, fmt.Errorf("unsupported metadata type %q", meta.mt)
@@ -272,9 +306,13 @@ func decodeCover(rs io.ReadSeeker) ([]byte, int64, error) {
 		return nil, 0, nil
 	}
 
+	if imgLen < 8 {
+		return nil, 0, fmt.Errorf("invalid ncm cover length: %d", imgLen)
+	}
+
 	// detect a cover image type
 	imgType := make([]byte, 8)
-	if _, err = rs.Read(imgType); err != nil {
+	if _, err = io.ReadFull(rs, imgType); err != nil {
 		return nil, 0, fmt.Errorf("readUint32.imgType: %w", err)
 	}
 	return imgType, int64(imgLen) - 8, nil
@@ -309,8 +347,8 @@ func DecodeCover(rs io.ReadSeeker, w io.Writer) error {
 	}
 
 	// copy image data to w
-	if _, err := io.Copy(w, io.LimitReader(rs, imgLen)); err != nil {
-		return fmt.Errorf("io.Copy: %w", err)
+	if _, err := io.CopyN(w, rs, imgLen); err != nil {
+		return fmt.Errorf("io.CopyN: %w", err)
 	}
 	return nil
 }
@@ -405,6 +443,10 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 			return nil, fmt.Errorf("readUint32.metaBuf: %w", err)
 		}
 
+		if metaLen > maxMetaLen {
+			return nil, fmt.Errorf("invalid ncm metadata length: %d", metaLen)
+		}
+
 		// means no metadata
 		if metaLen <= 0 {
 			// // current offset
@@ -469,7 +511,7 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 		} else {
 			// read metadata
 			metadata := make([]byte, metaLen)
-			if _, err = rs.Read(metadata); err != nil {
+			if _, err = io.ReadFull(rs, metadata); err != nil {
 				return nil, fmt.Errorf("metadata: %w", err)
 			}
 
@@ -478,10 +520,18 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 			}
 
 			// 22 = len(`163 key(Don't modify):`)
+			if len(metadata) < 22 {
+				return nil, fmt.Errorf("invalid ncm metadata length: %d", len(metadata))
+			}
+
 			modifyData := make([]byte, base64.StdEncoding.DecodedLen(len(metadata)-22))
-			if _, err = base64.StdEncoding.Decode(modifyData, metadata[22:]); err != nil {
+
+			n, err := base64.StdEncoding.Decode(modifyData, metadata[22:])
+			if err != nil {
 				return nil, err
 			}
+
+			modifyData = modifyData[:n]
 
 			meta, err := decryptAes128Ecb(aesModifyKey, fixBlockSize(modifyData))
 			if err != nil {
@@ -499,9 +549,17 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 				if err := json.Unmarshal(after, &md.music); err != nil {
 					return nil, fmt.Errorf("json.Unmarshal.music: %w", err)
 				}
+
+				if !hasMusicMetadata(md.music) {
+					return nil, errors.New("empty ncm metadata")
+				}
 			case "dj":
 				if err := json.Unmarshal(after, &md.dj); err != nil {
 					return nil, fmt.Errorf("json.Unmarshal.dj: %w", err)
+				}
+
+				if !hasDJMetadata(md.dj) {
+					return nil, errors.New("empty ncm metadata")
 				}
 			default:
 				return nil, fmt.Errorf("unknown ncm meta type: %s", md.mt)
@@ -529,13 +587,21 @@ func FromReadSeeker(rs io.ReadSeeker) (*NCM, error) {
 			return nil, fmt.Errorf("readUint32.imgBuf: %w", err)
 		}
 
-		// skip the image data to the music data offset
-		offset, err = rs.Seek(int64(imgLen), io.SeekCurrent)
-		if err != nil {
-			return nil, err
-		}
+		// Seek can succeed beyond EOF. Check the last cover byte before accepting the audio offset.
+		ncm.musicOffset = offset + 4 + int64(imgLen)
+		if imgLen > 0 {
+			if imgLen < 8 {
+				return nil, fmt.Errorf("invalid ncm cover length: %d", imgLen)
+			}
 
-		ncm.musicOffset = offset
+			if _, seekErr := rs.Seek(ncm.musicOffset-1, io.SeekStart); seekErr != nil {
+				return nil, seekErr
+			}
+
+			if _, readErr := io.ReadFull(rs, imgBuf[:1]); readErr != nil {
+				return nil, fmt.Errorf("read cover: %w", readErr)
+			}
+		}
 	}
 	return &ncm, nil
 }
@@ -571,7 +637,7 @@ func (n *NCM) DecodeCoverType() (CoverType, error) {
 
 	// detect a cover image type
 	imgType := make([]byte, 8)
-	if _, err = n.rs.Read(imgType); err != nil {
+	if _, err = io.ReadFull(n.rs, imgType); err != nil {
 		return CoverTypeUnknown, fmt.Errorf("readUint32.imgType: %w", err)
 	}
 	return DetectCoverType(imgType), nil
@@ -602,7 +668,7 @@ func (n *NCM) DecodeCover(w io.Writer) error {
 	}
 
 	// copy image data to w
-	if _, err := io.Copy(w, io.LimitReader(n.rs, int64(imgLen))); err != nil {
+	if _, err := io.CopyN(w, n.rs, int64(imgLen)); err != nil {
 		return err
 	}
 	return nil

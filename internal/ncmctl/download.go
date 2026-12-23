@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http/httputil"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -224,6 +223,10 @@ func (c *Download) execute(ctx context.Context, args []string) error {
 	if err := sema.Acquire(ctx, c.opts.Parallel); err != nil {
 		return fmt.Errorf("wait: %w", err)
 	}
+
+	if n := failed.Load(); n > 0 {
+		return fmt.Errorf("%d of %d downloads failed", n, total)
+	}
 	return nil
 }
 
@@ -311,13 +314,13 @@ func (c *Download) inputParse(ctx context.Context, args []string, request *weapi
 			list = append(list, songs...)
 		case "artist":
 			for _, id := range ids {
-				for i := 1; ; i++ {
+				for page := 1; ; page++ {
 					artist, err := request.ArtistSongs(ctx, &weapi.ArtistSongsReq{
 						Id:           id,
 						PrivateCloud: "true",
 						WorkType:     1,
 						Order:        "hot",
-						Offset:       int64(i),
+						Offset:       int64(page), // 沿用原语义: 第几页, 重叠歌曲由 set 去重
 						Limit:        500,
 					})
 					if err != nil {
@@ -330,10 +333,6 @@ func (c *Download) inputParse(ctx context.Context, args []string, request *weapi
 
 					if len(artist.Songs) == 0 {
 						c.l.Warnf("ArtistSongs(%v) songs is empty", id)
-						break
-					}
-
-					if !artist.More {
 						break
 					}
 
@@ -353,6 +352,10 @@ func (c *Download) inputParse(ctx context.Context, args []string, request *weapi
 							AlbumId: v.Al.Id,
 							Time:    v.Dt,
 						})
+					}
+
+					if !artist.More {
+						break
 					}
 					// Pending: 处理版权,状态等有效性校验
 				}
@@ -569,10 +572,15 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 		return msg
 	}
 
+	drd := downResp.Data[0]
+
+	ext := strings.ToLower(drd.Type)
+	if !validOutputExtension(ext) {
+		return fmt.Errorf("unexpected download file type %q", drd.Type)
+	}
+
 	var (
-		// drd      = downResp.Data
-		drd      = downResp.Data[0]
-		dest     = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s.%s", music.ArtistString(), music.NameString(), strings.ToLower(drd.Type)))
+		base     = fmt.Sprintf("%s - %s", music.ArtistString(), music.NameString())
 		tempName = fmt.Sprintf("download-*-%s.tmp", music.NameString())
 	)
 
@@ -581,6 +589,7 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	if err != nil {
 		return fmt.Errorf("CreateTemp: %w", err)
 	}
+	defer func() { _ = os.Remove(file.Name()) }()
 	defer file.Close()
 
 	bar.SetTotal(drd.Size)
@@ -588,7 +597,6 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	// 下载
 	resp, err := cli.Download(ctx, drd.Url, nil, nil, file, bar) //nolint:bodyclose // Download owns and closes the response body.
 	if err != nil {
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("download: %w", err)
 	}
 
@@ -603,22 +611,19 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 
 	size := resp.ContentLength
 	c.l.Debugf("id=%v status=%d downloadUrl=%v wantLevel=%v-%v realLevel=%v-%v encodeType=%v type=%v size=%vM,%vKB free=%v tempFile=%s outDir=%s",
-		drd.Id, resp.StatusCode, drd.Url, c.opts.Level, br, drd.Level, drd.Br, drd.EncodeType, drd.Type, size/utils.MB, size, types.Free(drd.Fee), file.Name(), dest)
+		drd.Id, resp.StatusCode, drd.Url, c.opts.Level, br, drd.Level, drd.Br, drd.EncodeType, drd.Type, size/utils.MB, size, types.Free(drd.Fee), file.Name(), c.opts.Output)
 
 	// 校验md5文件完整性
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("seek: %w", err)
 	}
 
 	m := md5.New() //nolint:gosec // The remote API provides only an MD5 checksum for this file.
 	if _, err := io.Copy(m, file); err != nil {
-		_ = os.Remove(file.Name())
 		return err
 	}
 
 	if m := hex.EncodeToString(m.Sum(nil)); m != drd.Md5 {
-		_ = os.Remove(file.Name())
 		return fmt.Errorf("file %v md5 not match, want=%s, got=%s", file.Name(), drd.Md5, m)
 	}
 
@@ -627,18 +632,19 @@ func (c *Download) download(ctx context.Context, cli *api.Client, request *weapi
 	//
 	// }
 
-	// 避免文件重名
-	for i := 1; utils.FileExists(dest); i++ {
-		dest = filepath.Join(c.opts.Output, fmt.Sprintf("%s - %s(%d).%s", music.ArtistString(), music.NameString(), i, strings.ToLower(drd.Type)))
-	}
-	// 显示关闭文件避免Windows系统无法重命名错误: The process cannot access the file because it is being used by another process
+	// 显式关闭文件避免Windows系统无法重命名错误: The process cannot access the file because it is being used by another process
 	if err := file.Close(); err != nil {
 		c.l.Errorf("close %s file err: %s", file.Name(), err)
-		_ = os.Remove(file.Name())
+		return fmt.Errorf("close temp file: %w", err)
+	}
+
+	dest, reserveErr := reserveOutputPath(c.opts.Output, base, ext)
+	if reserveErr != nil {
+		return fmt.Errorf("reserve output: %w", reserveErr)
 	}
 
 	if err := os.Rename(file.Name(), dest); err != nil {
-		_ = os.Remove(file.Name())
+		_ = os.Remove(dest)
 		return fmt.Errorf("rename: %w", err)
 	}
 

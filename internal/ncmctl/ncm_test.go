@@ -42,7 +42,7 @@ func TestNCMDirectoryDepthErrorExplainsPositionalInputs(t *testing.T) {
 
 	_, err = command.scanInputs([]string{allowed, tooDeep})
 	require.Error(t, err)
-	require.ErrorContains(t, err, `scan input "`+tooDeep+`"`)
+	require.ErrorContains(t, err, fmt.Sprintf("scan input %q", tooDeep))
 	require.ErrorContains(t, err, "maximum supported input directory depth is 3")
 	require.ErrorContains(t, err, "all positional arguments are input paths")
 	require.ErrorContains(t, err, "pass a destination with --output instead")

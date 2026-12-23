@@ -111,6 +111,8 @@ func (f *Flac) SetLyrics(lyrics string) error {
 }
 
 func (f *Flac) Save() error {
+	defer func() { _ = f.Close() }()
+
 	block := f.comment.Marshal()
 	f.setVorbisCommentMeta(&block)
 
@@ -121,19 +123,26 @@ func (f *Flac) Save() error {
 
 	tmpName := f.filename + "-tmp"
 
-	temp, err := os.OpenFile(tmpName, os.O_RDWR|os.O_CREATE, stat.Mode())
+	temp, err := os.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_EXCL, stat.Mode())
 	if err != nil {
 		return err
 	}
-	defer temp.Close()
 
 	// 写入到临时文件中
 	if _, err := f.flac.WriteTo(temp); err != nil {
+		_ = temp.Close()
+		_ = os.Remove(tmpName)
 		return fmt.Errorf("WriteTo: %w", err)
 	}
 
+	// 显式关闭临时文件, 避免 Windows 上无法重命名.
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+
 	// 关闭打开的源文件
-	if err := f.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+	if err := f.Close(); err != nil {
 		_ = os.Remove(tmpName)
 		return err
 	}
@@ -142,6 +151,17 @@ func (f *Flac) Save() error {
 	if err := os.Rename(tmpName, f.filename); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("rename: %w", err)
+	}
+	return nil
+}
+
+func (f *Flac) Close() error {
+	if f.file == nil {
+		return nil
+	}
+
+	if err := f.file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		return err
 	}
 	return nil
 }

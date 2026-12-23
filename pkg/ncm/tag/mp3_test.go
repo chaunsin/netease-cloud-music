@@ -6,6 +6,7 @@ package tag
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/bogem/id3v2/v2"
@@ -15,7 +16,6 @@ import (
 func TestMp3_Save(t *testing.T) {
 	type args struct {
 		path     string
-		dest     string
 		encoding id3v2.Encoding
 	}
 
@@ -28,7 +28,6 @@ func TestMp3_Save(t *testing.T) {
 			name: "EncodingUTF8",
 			args: args{
 				path:     "../testdata/not_supported_by_encoding.mp3",
-				dest:     "../testdata/not_supported_by_encoding_utf8.mp3",
 				encoding: id3v2.EncodingUTF8,
 			},
 			wantErr: false,
@@ -37,7 +36,6 @@ func TestMp3_Save(t *testing.T) {
 			name: "EncodingISO",
 			args: args{
 				path:     "../testdata/not_supported_by_encoding.mp3",
-				dest:     "../testdata/not_supported_by_encoding_iso.mp3",
 				encoding: id3v2.EncodingISO,
 			},
 			wantErr: true,
@@ -55,18 +53,15 @@ func TestMp3_Save(t *testing.T) {
 				require.NoError(t, src.Close())
 			})
 
-			dest, err := os.Create(tt.args.dest)
+			path := filepath.Join(t.TempDir(), "output.mp3")
+			dest, err := os.Create(path)
 			require.NoError(t, err)
-			t.Cleanup(func() {
-				require.NoError(t, dest.Close())
-				require.NoError(t, os.Remove(tt.args.dest))
-			})
 
-			if _, err = io.Copy(dest, src); err != nil {
-				t.Fatalf("io.Copy() error = %v", err)
-			}
+			_, copyErr := io.Copy(dest, src)
+			require.NoError(t, dest.Close())
+			require.NoError(t, copyErr)
 
-			m, err := NewMp3(tt.args.dest, tt.args.encoding)
+			m, err := NewMp3(path, tt.args.encoding)
 			if err != nil {
 				t.Fatalf("NewMp3() error = %v", err)
 				return

@@ -81,8 +81,8 @@ func DetectCoverType(data []byte) CoverType {
 }
 
 func readUint32(rBuf []byte, rs io.ReadSeeker) (uint32, error) {
-	if n, err := rs.Read(rBuf); err != nil {
-		return uint32(n), fmt.Errorf("read: %w", err)
+	if _, err := io.ReadFull(rs, rBuf); err != nil {
+		return 0, fmt.Errorf("read: %w", err)
 	}
 	return binary.LittleEndian.Uint32(rBuf), nil
 }
