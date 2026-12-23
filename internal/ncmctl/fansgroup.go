@@ -28,14 +28,13 @@ import (
 )
 
 const (
-	defaultFansGroupID       = "1872529203038486609" // 音乐合伙人的乐迷团 (PRD 待确认项 11.1 Q8, 帮助文本明示)
-	audioFetchLimit    int64 = 512 << 10             // 单次音频拉取上限 512 KiB (PRD FR-04)
-	fansAvatarLimit    int64 = 20 << 20              // 头像下载上限 20 MiB, 对齐 share 命令封面约定
+	audioFetchLimit int64 = 512 << 10 // 单次音频拉取上限 512 KiB (PRD FR-04)
+	fansAvatarLimit int64 = 20 << 20  // 头像下载上限 20 MiB, 对齐 share 命令封面约定
 )
 
 // FansGroupOpts fansgroup 命令选项。
 type FansGroupOpts struct {
-	GroupID []string // 乐迷团 ID 列表; 默认 defaultFansGroupID
+	GroupID []string // 乐迷团 ID 列表; 为空时自动获取当前账号已加入的乐迷团
 	Title   string   // 笔记标题覆盖
 	Message string   // 笔记正文覆盖
 	Image   string   // 本地图片路径; 空时下载乐迷团头像
@@ -69,12 +68,12 @@ func NewFansGroup(root *Root, l *log.Logger) *FansGroup {
 				"automating this command carries account risk and the usage frequency is up to you.",
 			Example: "  # 查看乐迷团任务状态(只读)\n" +
 				"  ncmctl fansgroup status\n\n" +
-				"  # 执行默认乐迷团的全部任务\n" +
+				"  # 自动列出已加入的乐迷团并执行全部任务\n" +
 				"  ncmctl fansgroup\n\n" +
 				"  # 指定乐迷团, 任务完成后删除本次发布的笔记\n" +
-				"  ncmctl fansgroup --group-id 1872529203038486609 --delete\n\n" +
+				"  ncmctl fansgroup --group-id <groupID> --delete\n\n" +
 				"  # 等价的短参数写法\n" +
-				"  ncmctl fansgroup -g 1872529203038486609 -d",
+				"  ncmctl fansgroup -g <groupID> -d",
 			Args: func(cmd *cobra.Command, args []string) error {
 				if len(args) > 1 {
 					return fmt.Errorf("only one optional 'status' argument is allowed, got %v", args)
@@ -106,7 +105,7 @@ func (c *FansGroup) Command() *cobra.Command {
 
 func (c *FansGroup) addFlags() {
 	f := c.cmd.Flags()
-	f.StringSliceVarP(&c.opts.GroupID, "group-id", "g", []string{defaultFansGroupID}, "fans group IDs (digits only); comma-separated or repeated")
+	f.StringSliceVarP(&c.opts.GroupID, "group-id", "g", nil, "fans group IDs (digits only); comma-separated or repeated; empty lists groups the account has joined")
 	f.StringVarP(&c.opts.Title, "title", "t", "", "note title override")
 	f.StringVarP(&c.opts.Message, "message", "m", "", "note message override; at least 10 Unicode characters")
 	f.StringVarP(&c.opts.Image, "image", "i", "", "local image file; empty downloads the fans group avatar")
@@ -179,6 +178,42 @@ func (c *FansGroup) load(ctx context.Context) (*api.Client, *weapi.Api, *eapi.Ap
 	return cli, w, e, nil
 }
 
+// resolveGroupIDs 返回本次要处理的乐迷团 ID 列表.
+// 显式传入 --group-id 时原样使用; 未传入时调用接口自动列出当前账号已加入的乐迷团.
+func (c *FansGroup) resolveGroupIDs(ctx context.Context, e *eapi.Api) ([]string, error) {
+	if len(c.opts.GroupID) > 0 {
+		return c.opts.GroupID, nil
+	}
+
+	resp, err := e.FansGroupUserGroupsGet(ctx, &eapi.FansGroupUserGroupsGetReq{})
+	if err != nil {
+		return nil, fmt.Errorf("list joined fans groups: %w", err)
+	}
+
+	if resp.Code != 200 {
+		return nil, fmt.Errorf("list joined fans groups: code=%d message=%s", resp.Code, resp.Message)
+	}
+
+	c.cmd.Printf("\n👥 已加入的乐迷团: %d 个\n", len(resp.Data.Groups))
+	ids := make([]string, 0, len(resp.Data.Groups))
+
+	for i := range resp.Data.Groups {
+		g := &resp.Data.Groups[i]
+		if !isNumericString(g.FansGroupId) {
+			return nil, fmt.Errorf("list joined fans groups: invalid group id %q", g.FansGroupId)
+		}
+
+		c.cmd.Printf("  %s(groupID %s) 歌手: %s 等级: %s\n", g.FansGroupName, g.FansGroupId, g.ArtistName, g.UserLevel.Segment)
+		ids = append(ids, g.FansGroupId)
+	}
+
+	if len(ids) == 0 {
+		c.cmd.Printf("  未加入任何乐迷团\n")
+	}
+
+	return ids, nil
+}
+
 // readGroup 读取单团的详情、加入状态与任务列表; 任一接口失败即视为团前置失败。
 func (c *FansGroup) readGroup(ctx context.Context, e *eapi.Api, gid string) (*eapi.FansGroupDetailGetResp, *eapi.FansGroupUserGroupDetailGetResp, *eapi.FansGroupMissionAllResp, error) {
 	detail, err := e.FansGroupDetailGet(ctx, &eapi.FansGroupDetailGetReq{GroupId: gid})
@@ -221,10 +256,15 @@ func (c *FansGroup) executeStatus(ctx context.Context) error {
 	}
 	defer closeAPIClient(ctx, cli, c.l)
 
+	groupIDs, err := c.resolveGroupIDs(ctx, e)
+	if err != nil {
+		return err
+	}
+
 	// 只读流程: 逐团读取输出; 不等待、不执行、不上传、不发布、不点赞、不红心、不删除
 	var errs []error
 
-	for _, gid := range c.opts.GroupID {
+	for _, gid := range groupIDs {
 		if err := c.statusGroup(ctx, e, gid); err != nil {
 			errs = append(errs, err)
 		}
@@ -287,10 +327,15 @@ func (c *FansGroup) execute(ctx context.Context) error {
 	}
 	defer closeAPIClient(ctx, cli, c.l)
 
+	groupIDs, err := c.resolveGroupIDs(ctx, e)
+	if err != nil {
+		return err
+	}
+
 	// 逐团串行执行, 单团失败隔离 (AC-008)
 	var groupErrs []error
 
-	for i, gid := range c.opts.GroupID {
+	for i, gid := range groupIDs {
 		if i > 0 {
 			// 乐迷团之间 3~10s (D5)
 			if err := utils.Sleep(ctx, 3*time.Second, 10*time.Second); err != nil {

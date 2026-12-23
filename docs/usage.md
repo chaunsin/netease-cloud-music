@@ -240,13 +240,16 @@ ncmctl share --song-id 1820944399 --draw=false
 ncmctl fansgroup status
 ```
 
-`status` 仍然需要登录，可用 `--group-id` 查询指定乐迷团；它不能与 `--title`、`--message`、`--image` 或 `--delete` 一起使用。
+`status` 仍然需要登录；不传 `--group-id` 时会自动列出当前账号已加入的全部乐迷团，也可以用 `--group-id` 查询指定乐迷团。它不能与 `--title`、`--message`、`--image` 或 `--delete` 一起使用。
 
 执行乐迷团任务。命令会串行处理乐迷团和任务，并在操作之间随机等待：任务间 2~5 秒、点赞间 1~3 秒、多乐迷团之间 3~10 秒、删除动态前 5~30 秒。
 
 ```bash
-# 默认乐迷团
+# 自动列出已加入的乐迷团并执行这些团的任务
 ncmctl fansgroup
+
+# 自动列出已加入的乐迷团并查看任务状态（只读）
+ncmctl fansgroup status
 
 # 指定乐迷团 ID（可逗号分隔或重复传参）
 ncmctl fansgroup --group-id 1872529203038486609,1872529203038486610
@@ -268,7 +271,7 @@ ncmctl fansgroup -g 1872529203038486609 \
 
 说明：
 
-- `--group-id` 默认使用 `1872529203038486609`，每个值必须为纯数字；可以用逗号分隔，也可以重复传参。
+- `--group-id` 缺省时命令会调用接口自动列出当前账号已加入的乐迷团；显式传入时只处理指定乐迷团，每个值必须为纯数字；可以用逗号分隔，也可以重复传参。
 - 短参数取 flag 名称首字母：`-g`/`-t`/`-m`/`-i`/`-d` 分别等价于 `--group-id`/`--title`/`--message`/`--image`/`--delete`。`task --fansgroup.*` 调度参数仍只有长参数形式。
 - `--title` 和 `--message` 缺省时使用内置文案；`--message` 覆盖时 TrimSpace 后至少 10 个字符。
 - `--image` 需为本地非空常规文件；缺省时下载乐迷团头像作为笔记图片。
@@ -280,10 +283,10 @@ ncmctl fansgroup -g 1872529203038486609 \
 调度到 `task` 服务：
 
 ```bash
-# 每天 10:30 执行乐迷团任务
+# 每天 10:30 自动列出已加入的乐迷团并执行任务
 ncmctl task --fansgroup
 
-# 自定义调度与笔记选项
+# 自定义调度与笔记选项（不传 --fansgroup.group-id 时自动使用已加入的乐迷团）
 ncmctl task --fansgroup \
   --fansgroup.cron '30 10 * * *' \
   --fansgroup.group-id 1872529203038486609 \
