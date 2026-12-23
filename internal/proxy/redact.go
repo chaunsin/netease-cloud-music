@@ -32,9 +32,9 @@ var (
 	errJSONDepth        = errors.New("JSON nesting exceeds the display depth limit")
 	errJSONInputLimit   = errors.New("JSON input exceeds the display limit")
 
-	sensitiveTextKey = `(?:authorization|proxy[-_ ]?authorization|cookie|set[-_ ]?cookie|password|passwd|pwd|credential|credentials|secret|signature|music(?:[_-]?(?:r[_-]?)?[ua]|[_-]?a[_-]?t)|phone|phone[_-]?number|cellphone|mobile|email|imei|imsi|device[-_ ]?(?:id|identifier)|captcha|verification[-_ ]?code|sms[-_ ]?code|[a-z0-9_.-]*(?:token|csrf|secret|access[-_]?key|api[-_]?key|session[-_]?(?:id|key)|ssid|sskey)[a-z0-9_.-]*)`
+	sensitiveTextKey = `(?:authorization|proxy[-_ ]?authorization|cookie|set[-_ ]?cookie|password|passwd|pwd|credential|credentials|secret|signature|music(?:[_-]?(?:r[_-]?)?[ua]|[_-]?a[_-]?t)|phone|phone[_-]?number|cellphone|mobile|email|imei|imsi|device[-_ ]?(?:id|identifier)|captcha|verification[-_ ]?code|sms[-_ ]?code|[a-z0-9_.-]*(?:token|csrf|secret|access[-_]?key|api[-_.]?key|session[-_]?(?:id|key)|ssid|sskey)[a-z0-9_.-]*)`
 	sensitiveLine    = regexp.MustCompile(`(?im)^(\s*` + sensitiveTextKey + `\s*:\s*).*$`)
-	sensitiveInline  = regexp.MustCompile(`(?i)\b(` + sensitiveTextKey + `)\b(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&;,\r\n]+)`)
+	sensitiveInline  = regexp.MustCompile(`(?i)\b(` + sensitiveTextKey + `)\b(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&;,]+)`)
 	textKeyValue     = regexp.MustCompile(`(?i)\b([a-z0-9_.-]+)(\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&;,]+)`)
 	diagnosticURL    = regexp.MustCompile(`(?i)https?://\S+`)
 )
@@ -168,10 +168,31 @@ func parseQueryForCapture(rawQuery string) queryCapture {
 		return capture
 	}
 
-	capture.display = make(url.Values)
-	seen := make(map[string]int, len(parsed))
 	// Go 1.26 does not expose a sentinel for its pre-parse parameter limit.
-	wholeQueryError := err.Error() == "number of URL query parameters exceeded limit"
+	if err.Error() == "number of URL query parameters exceeded limit" {
+		// Keep a valid encryption hint without bypassing whole-query rejection.
+		for field := range strings.SplitSeq(rawQuery, "&") {
+			if field == "" || strings.Contains(field, ";") {
+				continue
+			}
+
+			rawKey, rawValue, _ := strings.Cut(field, "=")
+			key, keyErr := url.QueryUnescape(rawKey)
+
+			value, valueErr := url.QueryUnescape(rawValue)
+			if keyErr == nil && valueErr == nil && isResponseEncryptedHint(key, value) {
+				capture.responseEncrypted = true
+				break
+			}
+		}
+
+		capture.display = url.Values{redactedValue: {redactedValue}}
+		return capture
+	}
+
+	// Partial url.ParseQuery errors skip only malformed fields; rebuild the display
+	// copy field by field so unparseable values never keep their raw text.
+	capture.display = make(url.Values)
 	unsafeKey := false
 
 	for field := range strings.SplitSeq(rawQuery, "&") {
@@ -183,12 +204,7 @@ func parseQueryForCapture(rawQuery string) queryCapture {
 		key, keyErr := url.QueryUnescape(rawKey)
 		value, valueErr := url.QueryUnescape(rawValue)
 
-		valid := !strings.Contains(field, ";") && keyErr == nil && valueErr == nil
-		if !valid {
-			if wholeQueryError {
-				continue
-			}
-
+		if strings.Contains(field, ";") || keyErr != nil || valueErr != nil {
 			if keyErr != nil || !utf8.ValidString(key) {
 				key = redactedValue
 				unsafeKey = true
@@ -202,21 +218,6 @@ func parseQueryForCapture(rawQuery string) queryCapture {
 			capture.responseEncrypted = true
 		}
 
-		if wholeQueryError {
-			continue
-		}
-
-		index := seen[key]
-
-		entries := parsed[key]
-		if index >= len(entries) || entries[index] != value {
-			// A whole-query error returns no partial values; do not bypass it.
-			wholeQueryError = true
-			continue
-		}
-
-		seen[key] = index + 1
-
 		if !utf8.ValidString(key) {
 			capture.display.Add(redactedValue, redactedValue)
 
@@ -226,18 +227,8 @@ func parseQueryForCapture(rawQuery string) queryCapture {
 		}
 	}
 
-	if !wholeQueryError {
-		for key, entries := range parsed {
-			if seen[key] != len(entries) {
-				wholeQueryError = true
-				break
-			}
-		}
-	}
-
-	if wholeQueryError {
-		capture.display = url.Values{redactedValue: {redactedValue}}
-	} else if unsafeKey {
+	// Redact values colliding with the placeholder key so they cannot stay visible.
+	if unsafeKey {
 		for i := range capture.display[redactedValue] {
 			capture.display[redactedValue][i] = redactedValue
 		}
@@ -902,6 +893,9 @@ func redactText(value []byte, showSensitive bool) []byte {
 		return []byte(unsafeTextPlaceholder)
 	}
 
+	// Inline unquoted values stop at whitespace or '&', ';', ',' delimiters so adjacent
+	// fields on the same line are not swallowed; unstructured bodies do not use this
+	// path and fail closed to a placeholder in formatBody instead.
 	redacted := sensitiveLine.ReplaceAll(value, []byte(`${1}`+redactedValue))
 	redacted = sensitiveInline.ReplaceAll(redacted, []byte(`${1}${2}`+redactedValue))
 	redacted = textKeyValue.ReplaceAllFunc(redacted, func(match []byte) []byte {
@@ -1014,6 +1008,20 @@ func sensitiveKey(key string) bool {
 }
 
 func normalizeKey(key string) string {
+	lowerASCII := true
+
+	for i := range len(key) {
+		c := key[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			lowerASCII = false
+			break
+		}
+	}
+
+	if lowerASCII {
+		return key
+	}
+
 	var builder strings.Builder
 	builder.Grow(len(key))
 
@@ -1038,7 +1046,8 @@ func valuesRequestEncrypted(values url.Values) bool {
 }
 
 func isResponseEncryptedHint(key string, value any) bool {
-	return utf8.ValidString(key) && normalizeKey(key) == "er" && truthy(value)
+	// EAPI uses e_r ("er" also accepted historically); dotted/dashed lookalikes must not match.
+	return truthy(value) && utf8.ValidString(key) && (strings.EqualFold(key, "e_r") || strings.EqualFold(key, "er"))
 }
 
 func truthy(value any) bool {

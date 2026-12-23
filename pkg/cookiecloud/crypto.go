@@ -26,10 +26,6 @@ const (
 	blockLen     = 16
 )
 
-func newLegacyMD5() hash.Hash {
-	return md5.New() //nolint:gosec // Required for CookieCloud/OpenSSL EVP_BytesToKey compatibility.
-}
-
 // Decrypt a CryptoJS.AES.encrypt(msg, password) encrypted msg.
 // Ciphertext is the result of CryptoJS.AES.encrypt(), which is the base64 string of
 // "Salted__" + [8 bytes random salt] + [actual ciphertext].
@@ -166,4 +162,8 @@ func BytesToKeyAES256CBCMD5(salt, data []byte) ([]byte, []byte, error) {
 func Md5String(inputs ...string) string {
 	digest := md5.Sum([]byte(strings.Join(inputs, ""))) //nolint:gosec // CookieCloud identifiers use the legacy MD5 format.
 	return hex.EncodeToString(digest[:])
+}
+
+func newLegacyMD5() hash.Hash {
+	return md5.New() //nolint:gosec // Required for CookieCloud/OpenSSL EVP_BytesToKey compatibility.
 }

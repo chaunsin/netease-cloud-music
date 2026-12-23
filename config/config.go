@@ -51,33 +51,6 @@ type Config struct {
 	Database *database.Config `json:"database" yaml:"database"`
 }
 
-func (c *Config) Validate() error {
-	if c == nil {
-		return errors.New("config is nil")
-	}
-
-	if c.Log == nil {
-		return errors.New("log config is required")
-	}
-
-	if c.Network == nil {
-		return errors.New("network config is required")
-	}
-
-	if c.Database == nil {
-		return errors.New("database config is required")
-	}
-
-	if err := c.Log.Validate(); err != nil {
-		return fmt.Errorf("log: %w", err)
-	}
-
-	if err := c.Network.Validate(); err != nil {
-		return fmt.Errorf("network: %w", err)
-	}
-	return nil
-}
-
 func GetDefault() *Config {
 	return defaultConfig
 }
@@ -116,6 +89,33 @@ func New(cfgPath ...string) (*Config, error) {
 	}
 
 	return &conf, nil
+}
+
+func (c *Config) Validate() error {
+	if c == nil {
+		return errors.New("config is nil")
+	}
+
+	if c.Log == nil {
+		return errors.New("log config is required")
+	}
+
+	if c.Network == nil {
+		return errors.New("network config is required")
+	}
+
+	if c.Database == nil {
+		return errors.New("database config is required")
+	}
+
+	if err := c.Log.Validate(); err != nil {
+		return fmt.Errorf("log: %w", err)
+	}
+
+	if err := c.Network.Validate(); err != nil {
+		return fmt.Errorf("network: %w", err)
+	}
+	return nil
 }
 
 // ReplaceMagicVariables 替换配置文件中的魔法变量。注意该方法只能调用一次再次调用则不会生效.

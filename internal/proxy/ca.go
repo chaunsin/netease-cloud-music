@@ -28,6 +28,10 @@ import (
 const (
 	caRSAKeyBits          = 2048
 	maxCachedCertificates = 256
+
+	caPartialPairWaitTimeout = 200 * time.Millisecond
+	caCreateWaitTimeout      = 3 * time.Second
+	caPollInterval           = 20 * time.Millisecond
 )
 
 // loadOrCreateCA manages a CA pair. When requirePrivateCAPath is
@@ -52,6 +56,11 @@ func loadOrCreateCA(certPath, keyPath string, requirePrivateCAPath bool) (*tls.C
 	}
 
 	if certExists != keyExists {
+		// A concurrent creator publishes the private key just before the certificate;
+		// tolerate only that brief window, then fail closed on a genuine partial pair.
+		if ca, waitErr := waitForCA(certPath, keyPath, caPartialPairWaitTimeout); waitErr == nil {
+			return ca, false, nil
+		}
 		return nil, false, errors.New("CA certificate and private key must either both exist or both be absent")
 	}
 
@@ -86,18 +95,24 @@ func loadOrCreateCA(certPath, keyPath string, requirePrivateCAPath bool) (*tls.C
 		return nil, false, err
 	}
 
-	if writeErr := os.WriteFile(keyPath, keyPEM, 0o600); writeErr != nil {
-		return nil, false, fmt.Errorf("write CA private key: %w", writeErr)
+	created, err := createExclusiveCAKey(keyPath, keyPEM)
+	if err != nil {
+		return nil, false, err
 	}
 
-	if secureErr := secureCAPrivateKey(keyPath); secureErr != nil {
-		_ = os.Remove(keyPath)
-		return nil, false, fmt.Errorf("secure CA private key: %w", secureErr)
+	if !created {
+		// Another process won exclusive key creation; never overwrite or remove its
+		// files, and adopt the pair once that process publishes the certificate.
+		ca, waitErr := waitForCA(certPath, keyPath, caCreateWaitTimeout)
+		if waitErr != nil {
+			return nil, false, fmt.Errorf("wait for concurrent CA creation: %w", waitErr)
+		}
+		return ca, false, nil
 	}
 
-	if writeErr := os.WriteFile(certPath, certPEM, 0o644); writeErr != nil { //nolint:gosec // CA certificates are public and may be world-readable.
+	if writeErr := writeNewCACert(certPath, certPEM); writeErr != nil {
 		_ = os.Remove(keyPath)
-		return nil, false, fmt.Errorf("write CA certificate: %w", writeErr)
+		return nil, false, writeErr
 	}
 
 	ca, err := loadCA(certPath, keyPath)
@@ -107,6 +122,94 @@ func loadOrCreateCA(certPath, keyPath string, requirePrivateCAPath bool) (*tls.C
 		return nil, false, fmt.Errorf("validate generated CA: %w", err)
 	}
 	return ca, true, nil
+}
+
+// createExclusiveCAKey returns created=false when another process already holds
+// the exclusive key path, leaving that file untouched.
+func createExclusiveCAKey(keyPath string, keyPEM []byte) (bool, error) {
+	file, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("create CA private key: %w", err)
+	}
+
+	published := false
+	defer func() {
+		if !published {
+			_ = os.Remove(keyPath)
+		}
+	}()
+
+	if _, err := file.Write(keyPEM); err != nil {
+		_ = file.Close()
+		return false, fmt.Errorf("write CA private key: %w", err)
+	}
+
+	if err := file.Close(); err != nil {
+		return false, fmt.Errorf("close CA private key: %w", err)
+	}
+
+	if err := secureCAPrivateKey(keyPath); err != nil {
+		return false, fmt.Errorf("secure CA private key: %w", err)
+	}
+
+	published = true
+	return true, nil
+}
+
+// writeNewCACert publishes the certificate via rename so concurrent readers never
+// observe a partially written PEM file.
+func writeNewCACert(certPath string, certPEM []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(certPath), ".ca-*.crt")
+	if err != nil {
+		return fmt.Errorf("create temporary CA certificate: %w", err)
+	}
+
+	tempPath := temp.Name()
+	defer func() { _ = os.Remove(tempPath) }()
+
+	if _, err := temp.Write(certPEM); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write CA certificate: %w", err)
+	}
+
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close CA certificate: %w", err)
+	}
+
+	if err := os.Chmod(tempPath, 0o644); err != nil { //nolint:gosec // CA certificates are public and may be world-readable.
+		return fmt.Errorf("set CA certificate permissions: %w", err)
+	}
+
+	if err := os.Rename(tempPath, certPath); err != nil {
+		return fmt.Errorf("publish CA certificate: %w", err)
+	}
+	return nil
+}
+
+func waitForCA(certPath, keyPath string, timeout time.Duration) (*tls.Certificate, error) {
+	deadline := time.Now().Add(timeout)
+
+	for {
+		ca, err := loadCA(certPath, keyPath)
+		if err == nil {
+			return ca, nil
+		}
+
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, err
+		}
+
+		if remaining > caPollInterval {
+			remaining = caPollInterval
+		}
+
+		time.Sleep(remaining)
+	}
 }
 
 // loadCA validates an existing CA without changing its parent directory. It is

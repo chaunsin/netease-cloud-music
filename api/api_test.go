@@ -249,22 +249,6 @@ func TestWeapiRequestSetsVisitorCookies(t *testing.T) {
 	assert.NotEmpty(t, parts[1])
 }
 
-func newIdentitySeedClient(t *testing.T, cookieFile string) (*Client, *log.Logger) {
-	t.Helper()
-
-	logger := log.New(&log.Config{Level: "error"})
-	client, err := NewClient(&Config{
-		Timeout: time.Second,
-		HomeDir: t.TempDir(),
-		Cookie: cookie.Config{
-			Filepath: cookieFile,
-			Interval: 0,
-		},
-	}, logger)
-	require.NoError(t, err)
-	return client, logger
-}
-
 func TestNewClientSeedsIdentityCookies(t *testing.T) {
 	musicURL := mustParseURL(t, "https://music.163.com")
 	identityNames := []string{"WNMCID", "_ntes_nnid", "_ntes_nuid"}
@@ -313,20 +297,6 @@ func TestNewClientKeepsExistingIdentityCookies(t *testing.T) {
 	secondValues := cookieValues(second.GetCookies(musicURL))
 	assert.NotEmpty(t, secondValues["WNMCID"])
 	assert.NotEmpty(t, secondValues["_ntes_nnid"])
-}
-
-func newDownloadTestClient(body io.ReadCloser, statusCode int, contentLength int64) *Client {
-	restyClient := resty.New()
-	restyClient.SetTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return &http.Response{
-			StatusCode:    statusCode,
-			Header:        make(http.Header),
-			Body:          body,
-			ContentLength: contentLength,
-		}, nil
-	}))
-
-	return &Client{cli: restyClient}
 }
 
 // The fixture is hex-encoded only for source readability; the HTTP response uses decoded binary bytes.
@@ -836,141 +806,6 @@ func TestRequestEAPIError(t *testing.T) {
 	}
 }
 
-func newEAPIRequestTestClient(t *testing.T, responseBody []byte, capturedForm *url.Values) *Client {
-	t.Helper()
-
-	return newEAPIResponseTestClient(t, http.StatusOK, responseBody, capturedForm)
-}
-
-func newEAPIRequestTestClientWithHeaders(t *testing.T, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
-	t.Helper()
-
-	return newEAPIResponseTestClientWithHeaders(t, http.StatusOK, responseBody, capturedForm, capturedHeader)
-}
-
-func newEAPIResponseTestClient(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values) *Client {
-	t.Helper()
-
-	return newEAPIResponseTestClientWithHeaders(t, statusCode, responseBody, capturedForm, nil)
-}
-
-func newEAPIResponseTestClientWithHeaders(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
-	t.Helper()
-
-	home := t.TempDir()
-	logger := log.New(&log.Config{Level: "error"})
-	client, err := NewClient(&Config{
-		Timeout: time.Second,
-		HomeDir: home,
-		Cookie: cookie.Config{
-			Filepath: filepath.Join(home, "cookie.json"),
-			Interval: 0,
-		},
-	}, logger)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, client.Close(context.Background()))
-		require.NoError(t, logger.Close())
-	})
-
-	client.SetTransport(testRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			return nil, err
-		}
-
-		if capturedHeader != nil {
-			*capturedHeader = request.Header.Clone()
-		}
-
-		if capturedForm != nil {
-			form, err := url.ParseQuery(string(body))
-			if err != nil {
-				return nil, err
-			}
-
-			*capturedForm = form
-		}
-
-		return &http.Response{
-			StatusCode:    statusCode,
-			Header:        make(http.Header),
-			Body:          io.NopCloser(bytes.NewReader(responseBody)),
-			ContentLength: int64(len(responseBody)),
-			Request:       request,
-		}, nil
-	}))
-	return client
-}
-
-func gzipEAPIResponse(t *testing.T, plaintext []byte) []byte {
-	t.Helper()
-
-	var compressed bytes.Buffer
-
-	writer := gzip.NewWriter(&compressed)
-	_, err := writer.Write(plaintext)
-	require.NoError(t, err)
-	require.NoError(t, writer.Close())
-
-	return compressed.Bytes()
-}
-
-func decodeEAPICiphertextFixture(t *testing.T) []byte {
-	t.Helper()
-
-	ciphertext, err := hex.DecodeString(eapiTestResponseCiphertextHex)
-	require.NoError(t, err)
-	return ciphertext
-}
-
-func encryptEAPIResponse(t *testing.T, plaintext []byte) []byte {
-	t.Helper()
-
-	block, err := aes.NewCipher([]byte("e82ckenh8dichen8"))
-	require.NoError(t, err)
-
-	padded, err := crypto.Pkcs7Padding(plaintext, block.BlockSize())
-	require.NoError(t, err)
-
-	return crypto.AesEncryptECB(block, padded)
-}
-
-func decryptEAPIFormPayload(t *testing.T, form url.Values) map[string]json.RawMessage {
-	t.Helper()
-
-	plaintext, err := crypto.EApiDecrypt(form.Get("params"), "hex")
-	require.NoError(t, err)
-
-	parts := strings.Split(string(plaintext), "-36cd479b6b5-")
-	require.Len(t, parts, 3)
-
-	var payload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal([]byte(parts[1]), &payload))
-	return payload
-}
-
-func assertEAPIDefaults(t *testing.T, payload map[string]json.RawMessage, wantEncrypted bool) {
-	t.Helper()
-
-	var (
-		header    string
-		encrypted bool
-	)
-	require.NoError(t, json.Unmarshal(payload["header"], &header))
-	require.NoError(t, json.Unmarshal(payload["e_r"], &encrypted))
-	assert.Equal(t, "{}", header)
-	assert.Equal(t, wantEncrypted, encrypted)
-}
-
-func assertEAPIStringField(t *testing.T, payload map[string]json.RawMessage, name, want string) {
-	t.Helper()
-
-	var got string
-	require.NoError(t, json.Unmarshal(payload[name], &got))
-	assert.Equal(t, want, got)
-}
-
 func TestClientCookieRetrievalAndUnescape(t *testing.T) {
 	home := t.TempDir()
 	logger := log.New(&log.Config{Level: "error"})
@@ -1472,4 +1307,169 @@ func TestUploadContextCancellation(t *testing.T) {
 	_, err := client.Upload(ctx, "https://music.163.com/upload", strings.NewReader("data"), nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), context.Canceled.Error())
+}
+
+func newIdentitySeedClient(t *testing.T, cookieFile string) (*Client, *log.Logger) {
+	t.Helper()
+
+	logger := log.New(&log.Config{Level: "error"})
+	client, err := NewClient(&Config{
+		Timeout: time.Second,
+		HomeDir: t.TempDir(),
+		Cookie: cookie.Config{
+			Filepath: cookieFile,
+			Interval: 0,
+		},
+	}, logger)
+	require.NoError(t, err)
+	return client, logger
+}
+
+func newDownloadTestClient(body io.ReadCloser, statusCode int, contentLength int64) *Client {
+	restyClient := resty.New()
+	restyClient.SetTransport(testRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    statusCode,
+			Header:        make(http.Header),
+			Body:          body,
+			ContentLength: contentLength,
+		}, nil
+	}))
+
+	return &Client{cli: restyClient}
+}
+
+func newEAPIRequestTestClient(t *testing.T, responseBody []byte, capturedForm *url.Values) *Client {
+	t.Helper()
+
+	return newEAPIResponseTestClient(t, http.StatusOK, responseBody, capturedForm)
+}
+
+func newEAPIRequestTestClientWithHeaders(t *testing.T, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
+	t.Helper()
+
+	return newEAPIResponseTestClientWithHeaders(t, http.StatusOK, responseBody, capturedForm, capturedHeader)
+}
+
+func newEAPIResponseTestClient(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values) *Client {
+	t.Helper()
+
+	return newEAPIResponseTestClientWithHeaders(t, statusCode, responseBody, capturedForm, nil)
+}
+
+func newEAPIResponseTestClientWithHeaders(t *testing.T, statusCode int, responseBody []byte, capturedForm *url.Values, capturedHeader *http.Header) *Client {
+	t.Helper()
+
+	home := t.TempDir()
+	logger := log.New(&log.Config{Level: "error"})
+	client, err := NewClient(&Config{
+		Timeout: time.Second,
+		HomeDir: home,
+		Cookie: cookie.Config{
+			Filepath: filepath.Join(home, "cookie.json"),
+			Interval: 0,
+		},
+	}, logger)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, client.Close(context.Background()))
+		require.NoError(t, logger.Close())
+	})
+
+	client.SetTransport(testRoundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+
+		if capturedHeader != nil {
+			*capturedHeader = request.Header.Clone()
+		}
+
+		if capturedForm != nil {
+			form, err := url.ParseQuery(string(body))
+			if err != nil {
+				return nil, err
+			}
+
+			*capturedForm = form
+		}
+
+		return &http.Response{
+			StatusCode:    statusCode,
+			Header:        make(http.Header),
+			Body:          io.NopCloser(bytes.NewReader(responseBody)),
+			ContentLength: int64(len(responseBody)),
+			Request:       request,
+		}, nil
+	}))
+	return client
+}
+
+func gzipEAPIResponse(t *testing.T, plaintext []byte) []byte {
+	t.Helper()
+
+	var compressed bytes.Buffer
+
+	writer := gzip.NewWriter(&compressed)
+	_, err := writer.Write(plaintext)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	return compressed.Bytes()
+}
+
+func decodeEAPICiphertextFixture(t *testing.T) []byte {
+	t.Helper()
+
+	ciphertext, err := hex.DecodeString(eapiTestResponseCiphertextHex)
+	require.NoError(t, err)
+	return ciphertext
+}
+
+func encryptEAPIResponse(t *testing.T, plaintext []byte) []byte {
+	t.Helper()
+
+	block, err := aes.NewCipher([]byte("e82ckenh8dichen8"))
+	require.NoError(t, err)
+
+	padded, err := crypto.Pkcs7Padding(plaintext, block.BlockSize())
+	require.NoError(t, err)
+
+	return crypto.AesEncryptECB(block, padded)
+}
+
+func decryptEAPIFormPayload(t *testing.T, form url.Values) map[string]json.RawMessage {
+	t.Helper()
+
+	plaintext, err := crypto.EApiDecrypt(form.Get("params"), "hex")
+	require.NoError(t, err)
+
+	parts := strings.Split(string(plaintext), "-36cd479b6b5-")
+	require.Len(t, parts, 3)
+
+	var payload map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(parts[1]), &payload))
+	return payload
+}
+
+func assertEAPIDefaults(t *testing.T, payload map[string]json.RawMessage, wantEncrypted bool) {
+	t.Helper()
+
+	var (
+		header    string
+		encrypted bool
+	)
+	require.NoError(t, json.Unmarshal(payload["header"], &header))
+	require.NoError(t, json.Unmarshal(payload["e_r"], &encrypted))
+	assert.Equal(t, "{}", header)
+	assert.Equal(t, wantEncrypted, encrypted)
+}
+
+func assertEAPIStringField(t *testing.T, payload map[string]json.RawMessage, name, want string) {
+	t.Helper()
+
+	var got string
+	require.NoError(t, json.Unmarshal(payload[name], &got))
+	assert.Equal(t, want, got)
 }

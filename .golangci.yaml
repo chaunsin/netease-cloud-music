@@ -17,6 +17,7 @@ linters:
     - cyclop # 圈复杂度（执行路径）
     - contextcheck # 存在争议 
     - err113 # 不能定义局部错误只能定期全局变量方式
+    - exhaustruct # 旧版规则
     - ireturn # 存在误报
     - interfacebloat #接口定义允许的最大方法数
     - gochecknoinits # 检查是否使用了init方法
@@ -295,7 +296,8 @@ linters:
       # 默认值：[ switch ]
       check:
         - switch
-        - map
+        - mapliteral
+        - typeswitch
       # switch 语句中存在 "default" 分支即满足穷举性，
       # 即使未列出所有枚举成员。
       # 默认值：false
@@ -311,56 +313,76 @@ linters:
       # 仅在包作用域中考虑枚举，不在内部作用域中考虑。
       # 默认值：false
       package-scope-only: true
-      # 仅对带有 "//exhaustive:enforce" 注释的 switch 运行穷举检查。
+      # 仅对带有 "//exhaustive:enforce" 注释的运行穷举检查。
       # 默认值：false
-      explicit-exhaustive-switch: false
-      # 仅对带有 "//exhaustive:enforce" 注释的 map 字面量运行穷举检查。
-      # 默认值：false
-      explicit-exhaustive-map: false
+      explicit-exhaustive: false
       # switch 语句即使穷举也要求有 default 分支。
       # 默认值：false
       default-case-required: false
+      # Type switches must include a nil case to be exhaustive.
+      # Related to `typeswitch` check.
+      # Default: false
+      nil-case-required: true
+      # Only consider enumerated constants declared using iota.
+      # Default: false
+      only-iota-constants: true
+      # Disregard enumerated constants that are declared using bitwise operators (& | ^ &^ << >>) in their values.
+      # Default: false
+      disregard-constants-bitwise: true
 
-    exhaustruct:
-      # 需要处理的类型名称的正则表达式列表。
-      # 匿名结构体可以通过 '<anonymous>' 别名匹配。
+    exhaustruct_v5:
+      # 用于匹配应被检查的类型名称的正则表达式列表。
+      # 匿名结构体可通过 '<anonymous>' 别名匹配。
       #
-      # 每个正则表达式必须匹配完整的类型名称，包括包路径。
+      # 每个正则表达式必须匹配完整类型名，包括包路径。
       # 例如，要匹配类型 `net/http.Cookie`，正则表达式应为 `.*/http\.Cookie`，
       # 而不是 `http\.Cookie`。
       # 默认值：[]
-      include:
+      enforce-patterns:
         - '.+\.Test'
         - 'example\.com/package\.ExampleStruct[\d]{1,2}'
-      # 要从处理中排除的类型名称的正则表达式列表。
-      # 匿名结构体可以通过 '<anonymous>' 别名匹配。
+      # 用于匹配应从检查中跳过的类型名称的正则表达式列表。
+      # 匿名结构体可通过 '<anonymous>' 别名匹配。
       # 优先级高于 `include`。
-      # 每个正则表达式必须匹配完整的类型名称，包括包路径。
+      # 每个正则表达式必须匹配完整类型名，包括包路径。
       # 例如，要匹配类型 `net/http.Cookie`，正则表达式应为 `.*/http\.Cookie`，
       # 而不是 `http\.Cookie`。
       # 默认值：[]
-      exclude:
-  
-      # 允许空结构体，实际上是将其从检查中排除。
+      ignore-patterns:
+        - '.+/cobra\.Command$'
+      # 用于匹配类型名称的正则表达式列表，这些类型的所有字段都被视为可选。
+      # 匿名结构体可通过 '<anonymous>' 别名匹配。
+      #
+      # 每个正则表达式必须匹配完整类型名，包括包路径。
+      # 例如，要匹配类型 `net/http.Cookie`，正则表达式应为
+      # `.*/http\.Cookie`，而不是 `http\.Cookie`。
+      # 默认值：[]
+      optional-patterns:
+        - '.+Foo'
+      # 允许空结构体，实际上将它们从检查中排除。
       # 默认值：false
-      allow-empty: false
-
-      # 允许为空的类型名称的正则表达式列表。
-      # 匿名结构体可以通过 '<anonymous>' 别名匹配。
-      # 每个正则表达式必须匹配完整的类型名称，包括包路径。
+      allow-empty: true
+      # 用于匹配应允许为空的类型名称的正则表达式列表。
+      # 匿名结构体可通过 '<anonymous>' 别名匹配。
+      # 每个正则表达式必须匹配完整类型名，包括包路径。
       # 例如，要匹配类型 `net/http.Cookie`，正则表达式应为 `.*/http\.Cookie`，
       # 而不是 `http\.Cookie`。
       # 默认值：[]
-      allow-empty-rx:
+      allow-empty-patterns:
         - '.*/http\.Cookie'
-
-      # 允许在 return 语句中使用空结构体。
+      # 允许返回语句中的空结构体。
       # 默认值：false
-      allow-empty-returns: false
-
-      # 允许在变量声明中使用空结构体。
+      allow-empty-returns: true
+      # 允许变量声明中的空结构体。
       # 默认值：false
-      allow-empty-declarations: false
+      allow-empty-declarations: true
+      # Allow empty literals the blank identifier receives.
+      # Default: false
+      allow-empty-blank-assignments: true
+      # 当为 true 时，只检查标记了 //exhaustruct:enforce 指令
+      # 或匹配 enforce-rx 模式的类型。
+      # 默认值：false
+      explicit-mode: true
 
     fatcontext:
       # 检查结构体指针中潜在的 fat context。可能产生误报。
@@ -742,6 +764,9 @@ linters:
           # 在此处定义 const 类型值，格式为 k:v。
           COMPANY: Copyright (c)
           AUTHOR: chaunsin
+        regexp:
+          # 支持单一年份 2026，以及未来修改后演进的年份区间（如 2026-2027、2026-2030 等）
+          COPYRIGHT_YEAR: '2026(-20\d\d)?'
       # 用于检查的模板。
       # 在此处放置源代码文件的版权头模板。
       # 注意：{{ YEAR }} 是一个内置值，返回相对于当前机器时间的年份。
@@ -2247,9 +2272,17 @@ formatters:
       # 默认值：""
       module-path: ""
 
-      # 选择是否使用额外规则。
-      # 默认值：false
-      extra-rules: true
+      # Extra formatting rules.
+      extra:
+        # Groups function parameters with repeated types.
+        # Default: false
+        group-params: true
+        # Clothes naked returns in functions with named results.
+        # Default: false
+        clothe-returns: true
+        # Multi-line function calls with the opening parenthesis at the end of a line should place the closing parenthesis at the start of a line.
+        # Default: false
+        balance-calls: true
 
     goimports:
       # 前缀列表，如果设置，则检查导入路径

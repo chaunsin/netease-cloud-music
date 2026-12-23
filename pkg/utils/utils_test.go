@@ -180,18 +180,11 @@ func TestGenerateFakeNVID(t *testing.T) {
 }
 
 func TestMd5Hex(t *testing.T) {
-	// var filename = "../../testdata/music/record1.m4a"
-	filename := "../../testdata/music/Maroon 5 - Animals.flac"
+	data := []byte("hello world")
 
-	file, err := os.ReadFile(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	md5, err := MD5Hex(file)
+	md5, err := MD5Hex(data)
 	require.NoError(t, err)
-	t.Logf("md5:%s", md5)
-	assert.Equal(t, "afc48be2ca7c8afc38fbcb67ed7ff610", md5)
+	assert.Equal(t, "5eb63bbbe01eeed093cb22bb8f5acdc3", md5)
 }
 
 func TestSplitSlice(t *testing.T) {
@@ -243,21 +236,6 @@ func TestSplitSlice(t *testing.T) {
 			assert.Equalf(t, tt.want, got, "SplitSlice(%v, %v)", tt.args.input, tt.args.chunkSize)
 		})
 	}
-}
-
-func calculateTime(t *testing.T, zone string) int64 {
-	t.Helper()
-
-	if zone == "" {
-		zone = "Local"
-	}
-
-	l, err := time.LoadLocation(zone)
-	require.NoError(t, err)
-
-	now := time.Now().In(l)
-	will := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, l)
-	return int64(will.Sub(now).Seconds())
 }
 
 func TestTimeUntilMidnight(t *testing.T) {
@@ -765,4 +743,19 @@ func TestSleep(t *testing.T) {
 		require.ErrorIs(t, Sleep(ctx, time.Hour), context.Canceled)
 		assert.Less(t, time.Since(start), time.Second)
 	})
+}
+
+func calculateTime(t *testing.T, zone string) int64 {
+	t.Helper()
+
+	if zone == "" {
+		zone = "Local"
+	}
+
+	l, err := time.LoadLocation(zone)
+	require.NoError(t, err)
+
+	now := time.Now().In(l)
+	will := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, l)
+	return int64(will.Sub(now).Seconds())
 }

@@ -29,8 +29,7 @@ type captureState struct {
 	requestBody     bodySnapshot
 	requestDecoded  decodeResult
 	requestRecord   *requestRecord
-	requestSessions xeapiSessionLookup
-	requestOnce     sync.Once
+	requestSessions *xeapiSessionSnapshot
 
 	responseBody     bodySnapshot
 	responseCaptured bool
@@ -65,7 +64,7 @@ func Run(ctx context.Context, rawConfig *Config) error {
 
 	xeapiSessions := newXeapiSessionCache(cfg.XeapiSessions)
 
-	recorder := newRecorderWithXeapiSessions(cfg.Out, cfg.ErrOut, cfg.MaxBodyBytes, cfg.ShowSensitive, xeapiSessions)
+	recorder := newRecorder(cfg.Out, cfg.ErrOut, cfg.MaxBodyBytes, cfg.ShowSensitive, xeapiSessions)
 	defer recorder.Close()
 
 	proxyServer, transport := newProxyServer(&cfg, matcher, ca, recorder, tracked)
@@ -88,6 +87,8 @@ func Run(ctx context.Context, rawConfig *Config) error {
 
 	select {
 	case <-ctx.Done():
+		_, _ = io.WriteString(cfg.ErrOut, "ncmctl proxy shutting down\n")
+
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
 
@@ -164,21 +165,24 @@ func newProxyServer(cfg *Config, matcher *hostMatcher, ca *tls.Certificate, reco
 		return withMITMHandshakeTimeout(config, handshakeTimeout, observeClientHello, clearHandshakeDeadline), nil
 	}
 
+	// Clone DefaultTransport so its dial, TLS handshake, and idle timeouts are kept.
 	transport, ok := http.DefaultTransport.(*http.Transport)
-	if ok {
-		transport = transport.Clone()
-	} else {
-		transport = &http.Transport{}
+	if !ok {
+		panic("http.DefaultTransport is not an *http.Transport")
 	}
+
+	transport = transport.Clone()
 
 	transport.Proxy = nil
 	transport.TLSClientConfig = nil
 	transport.DisableCompression = true
 	transport.ForceAttemptHTTP2 = true
 
+	diagOut := &diagnosticWriter{out: cfg.ErrOut, showSensitive: cfg.ShowSensitive}
+
 	server := goproxy.NewProxyHttpServer()
 	server.Verbose = cfg.Debug
-	server.Logger = log.New(&diagnosticWriter{out: cfg.ErrOut, showSensitive: cfg.ShowSensitive}, "goproxy: ", log.LstdFlags)
+	server.Logger = log.New(diagOut, "goproxy: ", log.LstdFlags)
 	server.KeepAcceptEncoding = true
 	server.AllowHTTP2 = true
 	server.Tr = transport
@@ -191,7 +195,7 @@ func newProxyServer(cfg *Config, matcher *hostMatcher, ca *tls.Certificate, reco
 		matcher:   matcher,
 		proxy:     server,
 		transport: transport,
-		errorLog:  log.New(&diagnosticWriter{out: cfg.ErrOut, showSensitive: cfg.ShowSensitive}, "proxy mitm: ", log.LstdFlags),
+		errorLog:  log.New(diagOut, "proxy mitm: ", log.LstdFlags),
 		tlsConfig: func(certificateHost, connectTarget string, proxyCtx *goproxy.ProxyCtx) (*tls.Config, error) {
 			// The IP path clears the deadline synchronously after HandshakeContext succeeds.
 			return tlsConfig(certificateHost, connectTarget, proxyCtx, func() {})
@@ -269,6 +273,9 @@ func newProxyServer(cfg *Config, matcher *hostMatcher, ca *tls.Certificate, reco
 					recorder.recordResponseError(state, roundTripErr)
 				})
 
+				// goproxy handles (nil, err) inconsistently across paths: plain HTTP writes
+				// raw err text in a 500, MITM HTTP/1.1 closes without a response, and MITM
+				// HTTP/2 writes err text in a 502. Keep https on a clean fixed response.
 				if outbound.URL != nil && strings.EqualFold(outbound.URL.Scheme, "https") {
 					return goproxy.NewResponse(outbound, goproxy.ContentTypeText, http.StatusBadGateway, "Bad Gateway\n"), nil
 				}
@@ -353,9 +360,7 @@ func prepareRequestCapture(proxyCtx *goproxy.ProxyCtx, request *http.Request, li
 
 	finish := func(snapshot bodySnapshot) {
 		state.requestBody = snapshot
-		state.requestOnce.Do(func() {
-			recorder.finishRequest(state.requestRecord, state)
-		})
+		recorder.finishRequest(state.requestRecord, state)
 	}
 
 	if request.Body == nil || request.Body == http.NoBody || request.ContentLength == 0 {
@@ -388,7 +393,9 @@ func withMITMHandshakeTimeout(config *tls.Config, timeout time.Duration, observe
 	base := config.Clone()
 	getConfigForClient := config.GetConfigForClient
 	base.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-		_ = hello.Conn.SetDeadline(time.Now().Add(timeout))
+		if err := hello.Conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+			return nil, err
+		}
 
 		selected := config
 

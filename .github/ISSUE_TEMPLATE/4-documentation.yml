@@ -1,0 +1,65 @@
+# Copyright (c) 2024-2026 chaunsin
+# SPDX-License-Identifier: MIT
+
+name: "📖 Documentation & Examples / 文档与示例"
+description: "Report missing docs, outdated guides, incorrect examples, or AI skill doc issues / 报告文档缺失、过期内容、示例错误或 AI Skill 文档改进建议"
+title: "[Docs]: "
+labels: ["documentation"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Help us improve our documentation! / 协助我们完善项目文档与示例！
+        Please tell us which documentation page, guide, example, or skill file needs improvement.
+        请指出哪个文档页面、部署指南、示例代码或 Skill 文件需要勘误或补充。欢迎使用中文或英文提交。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component / 涉及领域"
+      description: "Which area does this documentation request belong to? / 该文档需求属于哪个范围？"
+      options:
+        - "CLI Usage & Deployment Docs (docs/usage.md, docs/qinglong.md, Docker)"
+        - "Go SDK / API & Protocol Docs (example/, docs/xeapi.md, GoDoc)"
+        - "AI Skills & Repo Docs (skills/ncmctl/, README.md, CLAUDE.md)"
+        - "Other / General Docs (其他 / 通用文档)"
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: "Documentation Location / 文档位置或链接"
+      description: "URL or file path to the affected document / 相关文档的链接或文件路径"
+      placeholder: "e.g., README.md, docs/usage.md, docs/qinglong.md, docs/xeapi.md, skills/ncmctl/SKILL.md, or example/example_download_test.go"
+    validations:
+      required: true
+
+  - type: textarea
+    id: issue-description
+    attributes:
+      label: "Description of the Issue / 文档问题详述"
+      description: "What is incorrect, missing, out of date, or unclear? / 具体存在哪些陈旧、错误、遗漏或表述不清之处？"
+      placeholder: "e.g., The Go version requirement in README.md does not match go.mod, or a flag example in docs/usage.md is outdated..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggested-fix
+    attributes:
+      label: "Suggested Improvement / 建议的修改方案"
+      description: "How could this documentation or example be improved? (Optional) / 您建议如何修正或补充？（可选）"
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: "Checklist / 确认事项"
+      description: "Please check the following items before submitting / 提交前请确认以下各项"
+      options:
+        - label: "I am willing to submit a Pull Request to fix or improve this documentation. / 我愿意提交 PR 协助修正或完善该文档（非强制）。"
+          required: false
+        - label: "I have removed sensitive information from screenshots, examples, configuration snippets, and links. / 我已从截图、示例、配置片段和链接中移除敏感信息。"
+          required: true

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/elazarl/goproxy"
-	"golang.org/x/net/http2"
 )
 
 const (
@@ -197,12 +196,11 @@ func (h *sniConnectHandler) serveMITM(client *tls.Conn, upstream net.Conn, conne
 		ErrorLog:  h.errorLog,
 		ConnState: listener.connState,
 	}
-	if err := http2.ConfigureServer(server, &http2.Server{}); err != nil {
-		if proxyCtx != nil {
-			proxyCtx.Warnf("Cannot configure HTTP/2 for SNI-selected MITM connection to %s: %v", connectTarget, err)
-		}
-		return
-	}
+
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+	server.Protocols = &protocols
 
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) && proxyCtx != nil {
 		proxyCtx.Warnf("Cannot serve SNI-selected MITM connection to %s: %v", connectTarget, err)
@@ -509,8 +507,7 @@ func isTimeoutError(err error) bool {
 }
 
 func clientHelloFailureReason(err error) string {
-	var recordHeaderError tls.RecordHeaderError
-	if errors.As(err, &recordHeaderError) {
+	if _, ok := errors.AsType[tls.RecordHeaderError](err); ok {
 		return "not_tls_client_hello"
 	}
 

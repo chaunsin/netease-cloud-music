@@ -20,79 +20,6 @@ var ncmFileName = "./testdata/BOE - 822.ncm"
 
 // ncmFileName = "../../testdata/ncm/no_metadata_and_cover.ncm"
 
-func closeNCMTestResource(t *testing.T, closer io.Closer) {
-	t.Helper()
-
-	if err := closer.Close(); err != nil {
-		t.Errorf("close test resource: %v", err)
-	}
-}
-
-func writeJPG(t *testing.T, data io.Reader, dest string) {
-	t.Helper()
-
-	// 解码JPEG文件
-	img, err := jpeg.Decode(data)
-	require.NoError(t, err, "解码JPEG文件失败")
-
-	// 创建输出文件
-	outputFile, err := os.Create(dest)
-	require.NoError(t, err, "创建输出文件失败")
-
-	defer outputFile.Close()
-
-	t.Cleanup(func() {
-		_ = os.Remove(dest)
-	})
-
-	// 编码并写入JPEG文件
-	err = jpeg.Encode(outputFile, img, &jpeg.Options{Quality: 100})
-	require.NoError(t, err, "编码并写入JPEG文件失败")
-}
-
-func writePNG(t *testing.T, data io.Reader, dest string) {
-	t.Helper()
-
-	// 解码PNG文件
-	image, err := png.Decode(data)
-	require.NoError(t, err, "解码PNG文件失败")
-
-	// 创建输出文件
-	outputFile, err := os.Create(dest)
-	require.NoError(t, err, "创建输出文件失败")
-
-	defer outputFile.Close()
-
-	t.Cleanup(func() {
-		_ = os.Remove(dest)
-	})
-
-	// 编码并写入PNG文件
-	require.NoError(t, png.Encode(outputFile, image), "编码并写入PNG文件失败")
-}
-
-func writeImage(t *testing.T, file io.ReadSeeker, data io.Reader, dest string) {
-	t.Helper()
-
-	kind, err := DecodeCoverType(file)
-	if err != nil {
-		t.Fatalf("DecodeCoverType: %s", err)
-	}
-
-	switch kind {
-	case CoverTypeJpeg:
-		dest += ".jpg"
-		writeJPG(t, data, dest)
-	case CoverTypePng:
-		dest += ".png"
-		writePNG(t, data, dest)
-	case CoverTypeBmp, CoverTypeWebp, CoverTypeGif:
-		assert.Fail(t, "不支持的图片格式:", "%+v", kind)
-	default:
-		assert.Fail(t, "不支持的图片格式:", "%+v", kind)
-	}
-}
-
 func TestIsNCMFile(t *testing.T) {
 	file, err := os.Open(ncmFileName)
 
@@ -266,4 +193,77 @@ func TestMusicDetect(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Logf("format=%v, name=%v, album=%v", m.FileType(), m.Title(), m.Album())
+}
+
+func closeNCMTestResource(t *testing.T, closer io.Closer) {
+	t.Helper()
+
+	if err := closer.Close(); err != nil {
+		t.Errorf("close test resource: %v", err)
+	}
+}
+
+func writeJPG(t *testing.T, data io.Reader, dest string) {
+	t.Helper()
+
+	// 解码JPEG文件
+	img, err := jpeg.Decode(data)
+	require.NoError(t, err, "解码JPEG文件失败")
+
+	// 创建输出文件
+	outputFile, err := os.Create(dest)
+	require.NoError(t, err, "创建输出文件失败")
+
+	defer outputFile.Close()
+
+	t.Cleanup(func() {
+		_ = os.Remove(dest)
+	})
+
+	// 编码并写入JPEG文件
+	err = jpeg.Encode(outputFile, img, &jpeg.Options{Quality: 100})
+	require.NoError(t, err, "编码并写入JPEG文件失败")
+}
+
+func writePNG(t *testing.T, data io.Reader, dest string) {
+	t.Helper()
+
+	// 解码PNG文件
+	image, err := png.Decode(data)
+	require.NoError(t, err, "解码PNG文件失败")
+
+	// 创建输出文件
+	outputFile, err := os.Create(dest)
+	require.NoError(t, err, "创建输出文件失败")
+
+	defer outputFile.Close()
+
+	t.Cleanup(func() {
+		_ = os.Remove(dest)
+	})
+
+	// 编码并写入PNG文件
+	require.NoError(t, png.Encode(outputFile, image), "编码并写入PNG文件失败")
+}
+
+func writeImage(t *testing.T, file io.ReadSeeker, data io.Reader, dest string) {
+	t.Helper()
+
+	kind, err := DecodeCoverType(file)
+	if err != nil {
+		t.Fatalf("DecodeCoverType: %s", err)
+	}
+
+	switch kind {
+	case CoverTypeJpeg:
+		dest += ".jpg"
+		writeJPG(t, data, dest)
+	case CoverTypePng:
+		dest += ".png"
+		writePNG(t, data, dest)
+	case CoverTypeBmp, CoverTypeWebp, CoverTypeGif:
+		assert.Fail(t, "不支持的图片格式:", "%+v", kind)
+	default:
+		assert.Fail(t, "不支持的图片格式:", "%+v", kind)
+	}
 }

@@ -6,6 +6,7 @@ package weapi
 import (
 	"context"
 	"fmt"
+	neturl "net/url"
 
 	"github.com/chaunsin/netease-cloud-music/api"
 	"github.com/chaunsin/netease-cloud-music/api/types"
@@ -313,12 +314,6 @@ type PlaylistDetailResp struct {
 // url: testdata/har/7.har
 // needLogin: 不需要认证.
 func (a *Api) PlaylistDetail(ctx context.Context, req *PlaylistDetailReq) (*PlaylistDetailResp, error) {
-	var (
-		url   = "https://music.163.com/api/v6/playlist/detail?id=" + req.Id
-		reply PlaylistDetailResp
-		opts  = api.NewOptions("weapi.PlaylistDetail").SetAPI()
-	)
-
 	if req.N == "" {
 		req.N = "100000"
 	}
@@ -326,6 +321,17 @@ func (a *Api) PlaylistDetail(ctx context.Context, req *PlaylistDetailReq) (*Play
 	if req.S == "" {
 		req.S = "8"
 	}
+
+	var (
+		query = neturl.Values{
+			"id": {req.Id},
+			"n":  {req.N},
+			"s":  {req.S},
+		}
+		url   = "https://music.163.com/api/v6/playlist/detail?" + query.Encode()
+		reply PlaylistDetailResp
+		opts  = api.NewOptions("weapi.PlaylistDetail").SetAPI()
+	)
 
 	resp, err := a.client.Request(ctx, url, req, &reply, opts)
 	if err != nil {

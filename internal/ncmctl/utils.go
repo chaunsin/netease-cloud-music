@@ -26,49 +26,6 @@ import (
 	"github.com/chaunsin/netease-cloud-music/pkg/utils"
 )
 
-func closeAPIClient(ctx context.Context, client *api.Client, l *log.Logger) {
-	if err := client.Close(ctx); err != nil {
-		l.Errorf("close API client: %v", err)
-	}
-}
-
-func relativePathDepth(path string) int {
-	cleaned := filepath.Clean(path)
-	if cleaned == "." {
-		return 0
-	}
-	return len(strings.Split(filepath.ToSlash(cleaned), "/"))
-}
-
-func writeFile(cmd *cobra.Command, out string, data []byte) error {
-	if out == "" {
-		cmd.Println(string(data))
-		return nil
-	}
-
-	file := out
-
-	if !filepath.IsAbs(out) {
-		wd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-
-		file = filepath.Join(wd, out)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return fmt.Errorf("MkdirAll: %w", err)
-	}
-
-	if err := os.WriteFile(file, data, 0o600); err != nil {
-		return fmt.Errorf("WriteFile: %w", err)
-	}
-
-	cmd.Printf("generate file path: %s\n", file)
-	return nil
-}
-
 var (
 	urlPattern = "/(song|artist|album|playlist)\\?id=(\\d+)"
 	reg        = regexp.MustCompile(urlPattern)
@@ -98,45 +55,6 @@ func Parse(source string) (string, int64, error) {
 		return "", 0, err
 	}
 	return matched[1], id, nil
-}
-
-// isPrint returns whether s is ASCII and printable according to
-// https://tools.ietf.org/html/rfc20#section-4.2.
-func isPrint(s string) bool {
-	for i := range len(s) {
-		if s[i] < ' ' || s[i] > '~' {
-			return false
-		}
-	}
-	return true
-}
-
-// toLower returns the lowercase version of s if s is ASCII and printable.
-func toLower(s string) (string, bool) {
-	if !isPrint(s) {
-		return "", false
-	}
-	return strings.ToLower(s), true
-}
-
-func sameSite(val string) http.SameSite {
-	lowerVal, ascii := toLower(val)
-	if !ascii {
-		return http.SameSiteDefaultMode
-	}
-
-	switch lowerVal {
-	case "strict":
-		return http.SameSiteStrictMode
-	case "lax":
-		return http.SameSiteLaxMode
-	case "none":
-		return http.SameSiteNoneMode
-	case "unspecified": // is means http.SameSiteDefaultMode or http.SameSiteNoneMode ?
-		return http.SameSiteDefaultMode
-	default:
-		return http.SameSiteDefaultMode
-	}
 }
 
 // ParseCookeJson 解析cookie.json文件.
@@ -230,5 +148,87 @@ func reserveOutputPath(dir, base, ext string) (string, error) {
 		if !errors.Is(err, fs.ErrExist) {
 			return "", fmt.Errorf("reserve %q: %w", dest, err)
 		}
+	}
+}
+
+func closeAPIClient(ctx context.Context, client *api.Client, l *log.Logger) {
+	if err := client.Close(ctx); err != nil {
+		l.Errorf("close API client: %v", err)
+	}
+}
+
+func relativePathDepth(path string) int {
+	cleaned := filepath.Clean(path)
+	if cleaned == "." {
+		return 0
+	}
+	return len(strings.Split(filepath.ToSlash(cleaned), "/"))
+}
+
+func writeFile(cmd *cobra.Command, out string, data []byte) error {
+	if out == "" {
+		cmd.Println(string(data))
+		return nil
+	}
+
+	file := out
+
+	if !filepath.IsAbs(out) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+
+		file = filepath.Join(wd, out)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return fmt.Errorf("MkdirAll: %w", err)
+	}
+
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		return fmt.Errorf("WriteFile: %w", err)
+	}
+
+	cmd.Printf("generate file path: %s\n", file)
+	return nil
+}
+
+// isPrint returns whether s is ASCII and printable according to
+// https://tools.ietf.org/html/rfc20#section-4.2.
+func isPrint(s string) bool {
+	for i := range len(s) {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// toLower returns the lowercase version of s if s is ASCII and printable.
+func toLower(s string) (string, bool) {
+	if !isPrint(s) {
+		return "", false
+	}
+	return strings.ToLower(s), true
+}
+
+func sameSite(val string) http.SameSite {
+	lowerVal, ascii := toLower(val)
+	if !ascii {
+		return http.SameSiteDefaultMode
+	}
+
+	switch lowerVal {
+	case "strict":
+		return http.SameSiteStrictMode
+	case "lax":
+		return http.SameSiteLaxMode
+	case "none":
+		return http.SameSiteNoneMode
+	case "unspecified": // is means http.SameSiteDefaultMode or http.SameSiteNoneMode ?
+		return http.SameSiteDefaultMode
+	default:
+		return http.SameSiteDefaultMode
 	}
 }

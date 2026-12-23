@@ -46,10 +46,6 @@ func (seed XeapiSessionSeed) Validate() error {
 	return nil
 }
 
-type xeapiSessionLookup interface {
-	lookup(string) ([]byte, string, bool)
-}
-
 type xeapiSessionEntry struct {
 	id     string
 	key    []byte
@@ -100,31 +96,6 @@ func newXeapiSessionCache(seeds []XeapiSessionSeed) *xeapiSessionCache {
 		cache.store(seed.ID, []byte(seed.Key), seed.Source)
 	}
 	return cache
-}
-
-func (c *xeapiSessionCache) lookup(id string) ([]byte, string, bool) {
-	if c == nil {
-		return nil, "", false
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	id, err := normalizedXeapiSessionID(id)
-	if err != nil {
-		return nil, "", false
-	}
-
-	element, ok := c.entries[id]
-	if !ok {
-		return nil, "", false
-	}
-
-	entry, ok := element.Value.(xeapiSessionEntry)
-	if !ok {
-		return nil, "", false
-	}
-	return append([]byte(nil), entry.key...), entry.source, true
 }
 
 func (c *xeapiSessionCache) snapshot() *xeapiSessionSnapshot {
@@ -185,28 +156,25 @@ func (c *xeapiSessionCache) store(id string, key []byte, source string) bool {
 	defer c.mu.Unlock()
 
 	if existing, ok := c.entries[id]; ok {
-		current, valid := existing.Value.(xeapiSessionEntry)
-		c.updates.MoveToFront(existing)
-
-		if valid && current.source == source && bytes.Equal(current.key, key) {
+		current, ok := existing.Value.(xeapiSessionEntry)
+		if !ok {
 			return false
 		}
 
-		if valid {
-			id = current.id
-		} else {
-			id = strings.Clone(id)
+		c.updates.MoveToFront(existing)
+
+		if current.source == source && bytes.Equal(current.key, key) {
+			return false
 		}
 
-		entry := xeapiSessionEntry{id: id, key: append([]byte(nil), key...), source: strings.Clone(source)}
-		existing.Value = entry
+		existing.Value = xeapiSessionEntry{id: current.id, key: append([]byte(nil), key...), source: source}
 
 		c.publishSnapshotLocked()
 		return true
 	}
 
 	id = strings.Clone(id)
-	entry := xeapiSessionEntry{id: id, key: append([]byte(nil), key...), source: strings.Clone(source)}
+	entry := xeapiSessionEntry{id: id, key: append([]byte(nil), key...), source: source}
 	element := c.updates.PushFront(entry)
 
 	c.entries[id] = element
@@ -219,9 +187,7 @@ func (c *xeapiSessionCache) store(id string, key []byte, source string) bool {
 
 	oldestEntry, ok := oldest.Value.(xeapiSessionEntry)
 	if !ok {
-		c.updates.Remove(oldest)
-		c.publishSnapshotLocked()
-		return true
+		return false
 	}
 
 	delete(c.entries, oldestEntry.id)

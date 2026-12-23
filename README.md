@@ -1,6 +1,6 @@
 # 🎵 netease-cloud-music
 
-[![GoDoc](https://godoc.org/github.com/chaunsin/netease-cloud-music?status.svg)](https://godoc.org/github.com/chaunsin/netease-cloud-music) [![Go Report Card](https://goreportcard.com/badge/github.com/chaunsin/netease-cloud-music)](https://goreportcard.com/report/github.com/chaunsin/netease-cloud-music) [![ci](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml/badge.svg)](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml) [![deploy image](https://github.com/chaunsin/netease-cloud-music/actions/workflows/deploy_image.yml/badge.svg)](https://github.com/chaunsin/netease-cloud-music/actions/workflows/deploy_image.yml)
+[![GoDoc](https://godoc.org/github.com/chaunsin/netease-cloud-music?status.svg)](https://godoc.org/github.com/chaunsin/netease-cloud-music) [![ci](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml/badge.svg)](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml)
 
 > 🚀 网易云音乐 Golang API 接口 + 命令行工具套件 + 一键完成每日任务
 
@@ -33,7 +33,8 @@
 
 ### 📋 每日任务
 
-- [x] 统一调度每日任务（音乐合伙人、云贝签到、黑胶乐签、刷歌、每日推歌和乐迷团）
+- [x] 统一调度每日任务（签到、云贝任务、音乐合伙人、刷歌、每日推歌和乐迷团）
+- [x] 独立云贝任务命令，支持只读状态、显式任务选择、可恢复互动、小众歌曲和日推播放；缺少稳定服务端身份的任务会安全跳过
 - [x] 每日推歌挑战赛, 支持自动发布动态、参与报名、抽奖(可配是否自动删除动态以及抽奖)
 - [x] 乐迷团每日任务，支持自动发现已加入的乐迷团、只读状态查询、一次性执行和定时调度；执行模式可能点赞并发布公开动态，动态默认保留
 - [x] 云贝签到（支持自动领取签到奖励）
@@ -70,8 +71,9 @@
 
 | 依赖 | 版本要求 | 必需 |
 | -------- | -------- | --- |
-| Golang | >= 1.26.0 | 是 |
+| Golang | >= 1.26.10 | 是 |
 | Makefile | - | 可选 |
+| golangci-lint | 见 `.golangci-version`（推荐 `make lint-install` 安装） | 开发可选 |
 | Git | - | 可选 |
 | Docker | - | 可选 |
 

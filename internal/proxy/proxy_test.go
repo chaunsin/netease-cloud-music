@@ -140,7 +140,7 @@ func TestCaptureOutputFailureDoesNotChangeForwardedTraffic(t *testing.T) {
 	require.NoError(t, err)
 
 	diagnostics := &lockedBuffer{}
-	recorder := newRecorderWithXeapiSessions(errorCaptureWriter{err: errors.New("capture unavailable")}, diagnostics, 1<<20, false, nil)
+	recorder := newRecorder(errorCaptureWriter{err: errors.New("capture unavailable")}, diagnostics, 1<<20, false, nil)
 	t.Cleanup(recorder.Close)
 
 	cfg := Config{MaxBodyBytes: 1 << 20, Out: io.Discard, ErrOut: diagnostics}
@@ -209,7 +209,7 @@ func TestHTTPProxyLearnsXeapiSessionBeforeForwardingResponse(t *testing.T) {
 	bootstrap, err := client.Get(origin.URL + "/xeapi/bootstrap")
 	require.NoError(t, err)
 
-	learnedKey, source, ok := proxy.sessions.lookup(sessionID)
+	learnedKey, source, ok := proxy.sessions.snapshot().lookup(sessionID)
 	require.True(t, ok)
 	require.Equal(t, []byte(sessionKey), learnedKey)
 	require.Equal(t, xeapiSessionSourceResponseHeader, source)
@@ -279,7 +279,7 @@ func TestXeapiSessionLearningDoesNotDependOnRecorderQueue(t *testing.T) {
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, http.StatusBadGateway, response.StatusCode)
 
-	key, source, ok := proxy.sessions.lookup(sessionID)
+	key, source, ok := proxy.sessions.snapshot().lookup(sessionID)
 	require.True(t, ok)
 	require.Equal(t, []byte(sessionKey), key)
 	require.Equal(t, xeapiSessionSourceResponseHeader, source)
@@ -356,7 +356,6 @@ func TestHTTPSMITMNegotiatesHTTP2(t *testing.T) {
 		}
 	}))
 	origin.EnableHTTP2 = true
-	require.NoError(t, http2.ConfigureServer(origin.Config, &http2.Server{}))
 	origin.StartTLS()
 	t.Cleanup(origin.Close)
 
@@ -444,7 +443,6 @@ func TestHTTPSMITMHTTP2UnknownLengthRequestIsForwardedWithoutPreRead(t *testing.
 		_, _ = io.WriteString(w, `{"code":200}`)
 	}))
 	origin.EnableHTTP2 = true
-	require.NoError(t, http2.ConfigureServer(origin.Config, &http2.Server{}))
 	origin.StartTLS()
 	t.Cleanup(origin.Close)
 
@@ -542,7 +540,6 @@ func TestHTTPSMITMHTTP1ClientNegotiatesHTTP2Upstream(t *testing.T) {
 		_, _ = io.WriteString(w, "h2-upstream-response")
 	}))
 	origin.EnableHTTP2 = true
-	require.NoError(t, http2.ConfigureServer(origin.Config, &http2.Server{}))
 	origin.StartTLS()
 	t.Cleanup(origin.Close)
 
@@ -612,7 +609,6 @@ func TestHTTPSMITMHTTP2ConcurrentStreamsKeepCaptureIsolated(t *testing.T) {
 		}
 	}))
 	origin.EnableHTTP2 = true
-	require.NoError(t, http2.ConfigureServer(origin.Config, &http2.Server{}))
 	origin.StartTLS()
 	t.Cleanup(origin.Close)
 
@@ -892,7 +888,16 @@ func TestIPConnectTargetSNIUsesHTTP2AndPinnedUpstreamDial(t *testing.T) {
 	require.NoError(t, client.Handshake())
 	require.Equal(t, "h2", client.ConnectionState().NegotiatedProtocol)
 
-	h2Client, err := (&http2.Transport{}).NewClientConn(client)
+	h2Transport := &http.Transport{
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return client, nil
+		},
+	}
+
+	var protocols http.Protocols
+	protocols.SetHTTP2(true)
+	h2Transport.Protocols = &protocols
+	h2Client, err := h2Transport.NewClientConn(context.Background(), "https", connectTarget)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = h2Client.Close() })
 
@@ -1300,7 +1305,7 @@ func TestRecorderSerializesConcurrentSubmissions(t *testing.T) {
 	t.Parallel()
 
 	output := &lockedBuffer{}
-	recorder := newRecorder(output, 1<<20, false)
+	recorder := newRecorder(output, io.Discard, 1<<20, false, nil)
 	t.Cleanup(recorder.Close)
 
 	const blocks = 32
@@ -1687,7 +1692,7 @@ func TestRecorderRedactsResponseErrorDetails(t *testing.T) {
 	t.Parallel()
 
 	output := &lockedBuffer{}
-	recorder := newRecorder(output, 1<<20, false)
+	recorder := newRecorder(output, io.Discard, 1<<20, false, nil)
 	t.Cleanup(recorder.Close)
 
 	requestURL, err := url.Parse("https://music.163.com/api/test?name=song")
@@ -1754,6 +1759,7 @@ func TestRunStartsAndStopsWithContext(t *testing.T) {
 	}
 
 	require.Contains(t, diagnostics.String(), "ncmctl proxy listening")
+	require.Contains(t, diagnostics.String(), "ncmctl proxy shutting down")
 	require.Empty(t, output.String())
 
 	_, err := os.Stat(filepath.Join(dir, "proxy", "ca.crt"))
@@ -2298,7 +2304,8 @@ func TestMITMHandshakeTimeoutAfterCompleteClientHello(t *testing.T) {
 				}()
 
 				select {
-				case <-readDone:
+				case readErr := <-readDone:
+					require.NoError(t, readErr)
 					require.Less(t, time.Since(started), 800*time.Millisecond)
 				case <-time.After(2 * time.Second):
 					t.Fatal("stalled TLS handshake was not closed")
@@ -2531,7 +2538,7 @@ func newXeapiTestProxy(t *testing.T) *xeapiTestProxyHarness {
 	output := &lockedBuffer{}
 	diagnostics := &lockedBuffer{}
 	sessions := newXeapiSessionCache(nil)
-	recorder := newRecorderWithXeapiSessions(output, diagnostics, 1<<20, false, sessions)
+	recorder := newRecorder(output, diagnostics, 1<<20, false, sessions)
 	cfg := Config{MaxBodyBytes: 1 << 20, Out: output, ErrOut: diagnostics}
 	proxyServer, upstreamTransport := newProxyServer(&cfg, matcher, ca, recorder, nil)
 	server := httptest.NewServer(proxyServer)
@@ -2572,7 +2579,7 @@ func newTestProxyWithDebug(t *testing.T, domains []string, maxBodyBytes int64, d
 		Out:           output,
 		ErrOut:        diagnostics,
 	}
-	recorder := newRecorder(output, maxBodyBytes, false)
+	recorder := newRecorder(output, io.Discard, maxBodyBytes, false, nil)
 	proxyServer, upstreamTransport := newProxyServer(&cfg, matcher, ca, recorder, nil)
 	server := httptest.NewServer(proxyServer)
 	t.Cleanup(server.Close)
@@ -2637,9 +2644,6 @@ func newTLSServerForHostWithOptions(t *testing.T, ca *tls.Certificate, host stri
 	server := httptest.NewUnstartedServer(handler)
 
 	server.EnableHTTP2 = enableHTTP2
-	if enableHTTP2 {
-		require.NoError(t, http2.ConfigureServer(server.Config, &http2.Server{}))
-	}
 
 	server.TLS = &tls.Config{Certificates: config.Certificates, MinVersion: tls.VersionTLS12}
 	server.StartTLS()
@@ -2666,7 +2670,7 @@ func newTrackedTestProxy(t *testing.T, domains []string, handshakeTimeout time.D
 		Out:           output,
 		ErrOut:        diagnostics,
 	}
-	recorder := newRecorder(output, cfg.MaxBodyBytes, false)
+	recorder := newRecorder(output, io.Discard, cfg.MaxBodyBytes, false, nil)
 	proxyServer, upstreamTransport := newProxyServer(&cfg, matcher, ca, recorder, tracked)
 	httpServer := &http.Server{
 		Handler:           proxyServer,

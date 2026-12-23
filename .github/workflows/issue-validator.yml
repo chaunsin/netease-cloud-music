@@ -1,0 +1,233 @@
+# Copyright (c) 2024-2026 chaunsin
+# SPDX-License-Identifier: MIT
+
+name: Issue Validator
+
+on:
+  issues:
+    types: [opened, edited, reopened]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-validator-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    if: ${{ github.repository == 'chaunsin/netease-cloud-music' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Issue Content & Guide AI
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const issue = context.payload.issue;
+            if (!issue || issue.state === "closed" || issue.user?.type === "Bot") {
+              return;
+            }
+
+            const body = (issue.body || "").trim();
+            const title = (issue.title || "").trim();
+            const currentLabels = (issue.labels || []).map(l => l.name);
+            const defaultBranch = context.payload.repository?.default_branch || "master";
+            const author = issue.user?.login || "contributor";
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            const titleTypes = [
+              { pattern: /^\s*\[bug\]/i, label: "bug" },
+              { pattern: /^\s*\[feature\]/i, label: "enhancement" },
+              { pattern: /^\s*\[question\]/i, label: "question" },
+              { pattern: /^\s*\[docs\]/i, label: "documentation" },
+            ];
+            const titleType = titleTypes.find(item => item.pattern.test(title));
+            const knownTypeLabels = ["bug", "enhancement", "feature", "question", "documentation"];
+            const existingType = currentLabels.find(label => knownTypeLabels.includes(label));
+            const issueType = titleType?.label || existingType;
+            const isBug = issueType === "bug";
+            const isFeature = issueType === "enhancement" || issueType === "feature";
+            const isQuestion = issueType === "question";
+            const isDocs = issueType === "documentation";
+            const isUnclassified = !isBug && !isFeature && !isQuestion && !isDocs;
+
+            const cleanText = value => value
+              .replace(/<!--[\s\S]*?-->/g, "")
+              .replace(/^###\s+.*$/gim, "")
+              .replace(/^_No response_$/gim, "")
+              .replace(/^\s*[-*]\s*\*\*[^*]+\*\*:\s*$/gm, "")
+              .replace(/^\s*[-*]\s*\`[^\`]+\`\s*:\s*$/gm, "")
+              .replace(/^\s*\`\`\`(?:[\w-]+)?\s*\`\`\`$/gm, "")
+              .trim();
+
+            const meaningfulBody = value => cleanText(value).replace(/\s+/g, " ").trim();
+
+            const sectionContent = predicate => {
+              const lines = body.split("\n");
+              const content = [];
+              let active = false;
+              for (const line of lines) {
+                if (/^###\s+/.test(line)) {
+                  if (active) {
+                    break;
+                  }
+                  active = predicate(line);
+                  continue;
+                }
+                if (active) {
+                  content.push(line);
+                }
+              }
+              return meaningfulBody(content.join("\n"));
+            };
+
+            const bugSignals = /panic|crash|stack\s*trace|code\s*\d{3}|http\s*[45]\d{2}|broken|error|fail(?:ed|ure)?|bug|崩溃|报错|异常|失败|无法运行/i;
+            const unclassifiedBug = isUnclassified && bugSignals.test(`${title} ${meaningfulBody(body)}`);
+            const missingFields = [];
+
+            if (isBug || unclassifiedBug) {
+              if (meaningfulBody(body).length < 50) {
+                missingFields.push("Issue 描述过于简略（少于 50 字符）");
+              }
+
+              const environmentContent = sectionContent(line => /environment|环境|version|版本|runtime|运行方式/i.test(line));
+              const environmentEvidence = environmentContent || (!body.includes("###") ? meaningfulBody(body) : "");
+              const hasEnvironment = environmentEvidence.length >= 3 && /ncmctl|go\s*(?:version|1\.)|docker|qinglong|青龙|linux|darwin|macos|windows|arm64|amd64|commit|版本|运行方式/i.test(environmentEvidence);
+              if (!hasEnvironment) {
+                missingFields.push("缺少运行环境信息（如 \`ncmctl --version\` 输出、Go 版本、运行方式或系统架构等）");
+              }
+
+              const reproductionContent = sectionContent(line => /reproduc|steps|重现|复现|步骤/i.test(line));
+              const reproductionEvidence = reproductionContent || (!body.includes("###") ? meaningfulBody(body) : "");
+              const hasReproduction = reproductionEvidence.length >= 10 || /ncmctl\s+\S+|go\s+(?:run|test|build)|curl\s+\S+/i.test(reproductionEvidence);
+              if (!hasReproduction) {
+                missingFields.push("缺少复现步骤或最小复现命令/代码");
+              }
+            } else if (isUnclassified && meaningfulBody(body).length < 30) {
+              missingFields.push("未按规范选择 Issue 模板类型（如 [Bug]、[Feature]、[Question]、[Docs]），且描述过短（少于 30 字符）");
+            }
+
+            const labelName = "needs-more-info";
+            const marker = "<!-- ncmctl-issue-validator -->";
+
+            if (titleType && !currentLabels.includes(titleType.label)) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: issue.number,
+                labels: [titleType.label],
+              });
+            }
+
+            const findBotComment = async () => {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: issue.number,
+                per_page: 100,
+              });
+              return comments.find(comment => comment.body && (comment.body.includes(marker) || comment.body.includes("AI Issue 规范指引机器人")));
+            };
+
+            let botComment;
+            if (missingFields.length > 0 || currentLabels.includes(labelName)) {
+              botComment = await findBotComment();
+            }
+
+            if (missingFields.length > 0) {
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name: labelName });
+              } catch (error) {
+                if (error.status !== 404) {
+                  throw error;
+                }
+
+                try {
+                  await github.rest.issues.createLabel({
+                    owner,
+                    repo,
+                    name: labelName,
+                    color: "fbca04",
+                    description: "Required issue details are missing",
+                  });
+                } catch (createError) {
+                  if (createError.status !== 422) {
+                    throw createError;
+                  }
+                }
+              }
+
+              if (!currentLabels.includes(labelName)) {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  labels: [labelName],
+                });
+              }
+
+              const commentBody = [
+                marker,
+                `👋 @${author} 您好！感谢提交反馈。`,
+                "",
+                "检测到当前 Issue 可能缺少部分必要信息：",
+                ...missingFields.map(field => `- ⚠️ ${field}`),
+                "",
+                `为了便于维护者与协作 AI 快速定位、复现或评估，请参考项目的 [🤖 AI Issue 规范文档](https://github.com/${owner}/${repo}/blob/${defaultBranch}/.github/ISSUE_GUIDELINES.md) 补充相关信息。`,
+                "",
+                "> ⚠️ **脱敏提示**：补充日志或配置时，请务必移除 Cookie、Token、账号凭证、XEAPI 密钥、青龙登录变量及 CA 私钥等敏感信息。",
+                `> 💡 **提示**：如果是 AI 协同提交，请直接调用 \`gh issue edit ${issue.number}\` 或 MCP 工具更新正文。信息补齐后 \`${labelName}\` 标签将自动移除。`,
+                "",
+                "---",
+                "*来自: AI Issue 规范指引机器人*",
+              ].join("\n");
+
+              if (!botComment) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: commentBody,
+                });
+              } else if (botComment.body !== commentBody) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: botComment.id,
+                  body: commentBody,
+                });
+              }
+            } else {
+              if (currentLabels.includes(labelName)) {
+                try {
+                  await github.rest.issues.removeLabel({
+                    owner,
+                    repo,
+                    issue_number: issue.number,
+                    name: labelName,
+                  });
+                } catch (error) {
+                  if (error.status !== 404) {
+                    throw error;
+                  }
+                }
+              }
+
+              if (botComment) {
+                const successBody = [
+                  marker,
+                  "✅ 必要信息已补充，已自动移除 \`needs-more-info\` 标签。",
+                  "",
+                  "*来自: AI Issue 规范指引机器人*",
+                ].join("\n");
+                if (botComment.body !== successBody) {
+                  await github.rest.issues.updateComment({
+                    owner,
+                    repo,
+                    comment_id: botComment.id,
+                    body: successBody,
+                  });
+                }
+              }
+            }

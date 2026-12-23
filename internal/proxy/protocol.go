@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,7 +87,7 @@ func classifyProtocol(requestPath string) protocol {
 	}
 }
 
-func decodeRequestLimitedWithXeapiSessions(method string, u *url.URL, header http.Header, body []byte, showSensitive bool, maxBodyBytes int64, sessions xeapiSessionLookup) decodeResult {
+func decodeRequestLimitedWithXeapiSessions(method string, u *url.URL, header http.Header, body []byte, showSensitive bool, maxBodyBytes int64, sessions *xeapiSessionSnapshot) decodeResult {
 	if u == nil {
 		u = &url.URL{}
 	}
@@ -108,31 +107,35 @@ func decodeRequestLimitedWithXeapiSessions(method string, u *url.URL, header htt
 
 	switch result.protocol {
 	case protocolEAPI:
-		return decodeEAPIRequest(&result, query.parsed, header, body, showSensitive, maxBodyBytes)
+		result = decodeEAPIRequest(&result, query.parsed, header, body, showSensitive, maxBodyBytes)
 	case protocolLinux:
-		return decodeLinuxRequest(&result, query.parsed, header, body, showSensitive, maxBodyBytes)
-	case protocolWEAPI:
-		result.status = decodeStatusUnsupported
-		result.detail = "weapi request decryption unsupported: the random AES key cannot be recovered"
+		result = decodeLinuxRequest(&result, query.parsed, header, body, showSensitive, maxBodyBytes)
 	case protocolXEAPI:
-		return decodeXEAPIRequest(&result, query, header, body, showSensitive, maxBodyBytes, sessions)
-	case protocolAPI, protocolGeneric:
-		// Plain API and generic requests do not require protocol-specific decoding.
+		result = decodeXEAPIRequest(&result, query, header, body, showSensitive, maxBodyBytes, sessions)
+	case protocolWEAPI, protocolAPI, protocolGeneric:
+		if result.protocol == protocolWEAPI {
+			result.status = decodeStatusUnsupported
+			result.detail = "weapi request decryption unsupported: the random AES key cannot be recovered"
+		}
+
+		display := formatBody(header, body, showSensitive, maxBodyBytes)
+
+		result.body = display.body
+		if display.structured {
+			result.responseEncrypted = result.responseEncrypted || display.meta.requestEncrypted
+		} else if result.status == decodeStatusPlaintext && len(body) > 0 {
+			result.status = decodeStatusRaw
+			result.detail = "request body is not structured JSON or form data"
+		}
+
+		result.detail = appendDetail(result.detail, display.detail)
+		if len(body) == 0 && methodAllowsBody(method) {
+			result.detail = appendDetail(result.detail, "empty request body")
+		}
 	}
 
-	display := formatBody(header, body, showSensitive, maxBodyBytes)
-
-	result.body = display.body
-	if display.structured {
-		result.responseEncrypted = result.responseEncrypted || display.meta.requestEncrypted
-	} else if result.status == decodeStatusPlaintext && len(body) > 0 {
-		result.status = decodeStatusRaw
-		result.detail = "request body is not structured JSON or form data"
-	}
-
-	result.detail = appendDetail(result.detail, display.detail)
-	if len(body) == 0 && methodAllowsBody(method) {
-		result.detail = appendDetail(result.detail, "empty request body")
+	if query.parseErr != nil {
+		result.detail = appendDetail(result.detail, "transport query is invalid: "+query.parseErr.Error())
 	}
 	return result
 }
@@ -279,7 +282,7 @@ func decodeXEAPIRequest(
 	body []byte,
 	showSensitive bool,
 	maxBodyBytes int64,
-	sessions xeapiSessionLookup,
+	sessions *xeapiSessionSnapshot,
 ) decodeResult {
 	// XEAPI is complete only after every recoverable outer and logical field succeeds.
 	base.status = decodeStatusPartial
@@ -323,27 +326,15 @@ func decodeXEAPIRequest(
 		complete   = query.parseErr == nil
 		details    = []string{"xeapi R decrypted"}
 	)
-	if query.parseErr != nil {
-		details = append(details, "xeapi transport query is invalid: "+query.parseErr.Error())
-	}
-
-	switch {
-	case metadata.SessionID == "":
+	if metadata.SessionID == "" {
 		complete = false
 
 		details = append(details, "session ID is empty; session key unavailable")
-	case sessions != nil:
-		key, source, ok := sessions.lookup(metadata.SessionID)
-		if ok {
-			dynamicKey = key
-			base.keySource = source
-			details = append(details, "session key matched source="+source)
-		} else {
-			complete = false
-
-			details = append(details, "session key unavailable for recovered session ID")
-		}
-	default:
+	} else if key, source, ok := sessions.lookup(metadata.SessionID); ok {
+		dynamicKey = key
+		base.keySource = source
+		details = append(details, "session key matched source="+source)
+	} else {
 		complete = false
 
 		details = append(details, "session key unavailable for recovered session ID")
@@ -510,10 +501,10 @@ func redactDecodedMetadata(value string, showSensitive bool) string {
 }
 
 func formatXEAPIQuery(values url.Values, showSensitive bool, maxBodyBytes int64) []byte {
-	if showSensitive {
-		return formatQuery(values, true, maxBodyBytes)
+	if !showSensitive {
+		values = redactXEAPIRValues(values)
 	}
-	return formatQuery(redactXEAPIRValues(values), false, maxBodyBytes)
+	return formatQuery(values, showSensitive, maxBodyBytes)
 }
 
 func formatXEAPIOuterBody(header http.Header, body []byte, showSensitive bool, maxBodyBytes int64) bodyDisplay {
@@ -590,13 +581,8 @@ func parseEAPIEnvelope(plaintext []byte) (string, []byte, error) {
 		return "", nil, errors.New("eapi envelope is incomplete")
 	}
 
+	// want is 32-char hex; EqualFold alone proves digest is hex of the same bytes.
 	want := ncmcrypto.HexDigest("nobody" + apiPath + "use" + string(payload) + "md5forencrypt")
-
-	got, err := hex.DecodeString(digest)
-	if err != nil || len(got) != len(want)/2 {
-		return "", nil, errors.New("eapi envelope digest is invalid")
-	}
-
 	if !strings.EqualFold(digest, want) {
 		return "", nil, errors.New("eapi envelope digest mismatch")
 	}

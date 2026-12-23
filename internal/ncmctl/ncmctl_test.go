@@ -36,22 +36,6 @@ func (fakeScheduledCommand) validate() error {
 	return nil
 }
 
-func commandByPath(t *testing.T, path []string) *cobra.Command {
-	t.Helper()
-
-	root := New().cmd
-
-	if len(path) == 0 {
-		return root
-	}
-
-	command, _, err := root.Find(path)
-	require.NoError(t, err)
-	require.Equal(t, "ncmctl "+strings.Join(path, " "), command.CommandPath())
-
-	return command
-}
-
 func TestCommandHelpContract(t *testing.T) {
 	t.Parallel()
 
@@ -70,6 +54,7 @@ func TestCommandHelpContract(t *testing.T) {
 		{path: []string{"logout"}, use: "logout", longContains: "xeapi.yaml", exampleContains: "--clear-anonymous-token"},
 		{path: []string{"task"}, use: "task", longContains: "fails fast", exampleContains: "--sign --scrobble"},
 		{path: []string{"sign"}, use: "sign", longContains: "Login is required", exampleContains: "--automatic"},
+		{path: []string{"yunbei"}, use: "yunbei [status]", longContains: "publish public notes", exampleContains: "yunbei status"},
 		{path: []string{"partner"}, use: "partner", longContains: "changes account state", exampleContains: "--star"},
 		{path: []string{"scrobble"}, use: "scrobble", longContains: "account-restriction risk", exampleContains: "--num"},
 		{path: []string{"download"}, use: "download <id-or-url> [id-or-url...]", longContains: "MD5 verification", exampleContains: "--level hires"},
@@ -118,6 +103,7 @@ func TestCommandPositionalArgumentContract(t *testing.T) {
 		{path: []string{"logout"}, valid: [][]string{{}}, invalid: [][]string{{"extra"}}},
 		{path: []string{"task"}, valid: [][]string{{}}, invalid: [][]string{{"sign"}}},
 		{path: []string{"sign"}, valid: [][]string{{}}, invalid: [][]string{{"extra"}}},
+		{path: []string{"yunbei"}, valid: [][]string{{}, {"status"}}, invalid: [][]string{{"extra"}, {"status", "extra"}}},
 		{path: []string{"partner"}, valid: [][]string{{}}, invalid: [][]string{{"extra"}}},
 		{path: []string{"scrobble"}, valid: [][]string{{}}, invalid: [][]string{{"extra"}}},
 		{path: []string{"download"}, valid: [][]string{{"1"}, {"1", "2"}}, invalid: [][]string{{}}},
@@ -163,6 +149,9 @@ func TestCommandFlagDescriptionsExplainConstraints(t *testing.T) {
 		{path: []string{"logout"}, flag: "clear-anonymous-token", contains: "preserved by default"},
 		{path: []string{"task"}, flag: "runAll", contains: "daily song challenge"},
 		{path: []string{"task"}, flag: "sign.automatic", contains: "account risk"},
+		{path: []string{"task"}, flag: "yunbei.task", contains: "default: all"},
+		{path: []string{"yunbei"}, flag: "task", contains: "default: all"},
+		{path: []string{"yunbei"}, flag: "task", contains: "sign"},
 		{path: []string{"partner"}, flag: "num", contains: "0 to 15"},
 		{path: []string{"scrobble"}, flag: "num", contains: "1-300"},
 		{path: []string{"download"}, flag: "parallel", contains: "1-20"},
@@ -398,4 +387,20 @@ func TestCloseAndRemoveLogoutState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func commandByPath(t *testing.T, path []string) *cobra.Command {
+	t.Helper()
+
+	root := New().cmd
+
+	if len(path) == 0 {
+		return root
+	}
+
+	command, _, err := root.Find(path)
+	require.NoError(t, err)
+	require.Equal(t, "ncmctl "+strings.Join(path, " "), command.CommandPath())
+
+	return command
 }

@@ -22,16 +22,6 @@ func (r *shortReadSeeker) Read(p []byte) (int, error) {
 	return r.ReadSeeker.Read(p[:min(len(p), r.max)])
 }
 
-func applyMusicCipher(box, input []byte) []byte {
-	output := append([]byte(nil), input...)
-	for i := range output {
-		j := byte((i + 1) & 0xff)
-		bj := box[j]
-		output[i] ^= box[(bj+box[(bj+j)&0xff])&0xff]
-	}
-	return output
-}
-
 func TestDecryptMusicHandlesShortReads(t *testing.T) {
 	t.Parallel()
 
@@ -59,4 +49,14 @@ func TestDecryptMusicHandlesShortReads(t *testing.T) {
 			require.Equal(t, plaintext, output.Bytes())
 		})
 	}
+}
+
+func applyMusicCipher(box, input []byte) []byte {
+	output := append([]byte(nil), input...)
+	for i := range output {
+		j := byte((i + 1) & 0xff)
+		bj := box[j]
+		output[i] ^= box[(bj+box[(bj+j)&0xff])&0xff]
+	}
+	return output
 }

@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -496,6 +497,74 @@ func TestBinaryVersion(t *testing.T) {
 	require.ErrorContains(t, err, "no Version line found")
 }
 
+func TestExecBinaryOutputETXTBSY(t *testing.T) {
+	t.Parallel()
+
+	t.Run("retries transient ETXTBSY until success", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			attempts int
+			delays   []time.Duration
+		)
+
+		out, err := execBinaryOutput(func() ([]byte, error) {
+			attempts++
+			if attempts < 3 {
+				return nil, &os.PathError{Op: "fork/exec", Path: "ncmctl", Err: syscall.ETXTBSY}
+			}
+			return []byte("Version: v1.2.3\n"), nil
+		}, func(d time.Duration) {
+			delays = append(delays, d)
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, []byte("Version: v1.2.3\n"), out)
+		require.Equal(t, 3, attempts)
+		require.Equal(t, []time.Duration{binaryVersionRetryDelay, 2 * binaryVersionRetryDelay}, delays)
+	})
+
+	t.Run("stops after max attempts on persistent ETXTBSY", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			attempts int
+			delays   []time.Duration
+		)
+
+		_, err := execBinaryOutput(func() ([]byte, error) {
+			attempts++
+			return nil, &os.PathError{Op: "fork/exec", Path: "ncmctl", Err: syscall.ETXTBSY}
+		}, func(d time.Duration) {
+			delays = append(delays, d)
+		})
+
+		require.ErrorIs(t, err, syscall.ETXTBSY)
+		require.Equal(t, binaryVersionAttempts, attempts)
+		require.Len(t, delays, binaryVersionAttempts-1)
+	})
+
+	t.Run("fails fast on non-ETXTBSY errors", func(t *testing.T) {
+		t.Parallel()
+
+		var (
+			attempts int
+			delays   []time.Duration
+		)
+
+		_, err := execBinaryOutput(func() ([]byte, error) {
+			attempts++
+			return nil, &os.PathError{Op: "fork/exec", Path: "ncmctl", Err: syscall.ENOENT}
+		}, func(d time.Duration) {
+			delays = append(delays, d)
+		})
+
+		require.ErrorIs(t, err, syscall.ENOENT)
+		require.Equal(t, 1, attempts)
+		require.Empty(t, delays)
+	})
+}
+
 func TestCheckUpToDate(t *testing.T) {
 	t.Parallel()
 
@@ -946,6 +1015,17 @@ func newUpdateHarness(t *testing.T) (*Update, *bytes.Buffer, *bytes.Buffer) {
 	var out, errOut bytes.Buffer
 	u.cmd.SetOut(&out)
 	u.cmd.SetErr(&errOut)
+	t.Cleanup(func() {
+		if t.Failed() {
+			if s := strings.TrimSpace(out.String()); s != "" {
+				t.Logf("update stdout:\n%s", s)
+			}
+
+			if s := strings.TrimSpace(errOut.String()); s != "" {
+				t.Logf("update stderr:\n%s", s)
+			}
+		}
+	})
 	return u, &out, &errOut
 }
 

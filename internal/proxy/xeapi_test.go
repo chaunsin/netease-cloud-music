@@ -21,17 +21,17 @@ func TestXeapiSessionCachePrecedenceAndCoexistence(t *testing.T) {
 		{ID: "same", Key: "command-line-key", Source: XeapiSessionSourceCommandLine},
 	})
 
-	key, source, ok := cache.lookup("same")
+	key, source, ok := cache.snapshot().lookup("same")
 	require.True(t, ok)
 	assert.Equal(t, []byte("command-line-key"), key)
 	assert.Equal(t, XeapiSessionSourceCommandLine, source)
 
 	key[0] = 'X'
-	stored, _, ok := cache.lookup("same")
+	stored, _, ok := cache.snapshot().lookup("same")
 	require.True(t, ok)
 	assert.Equal(t, []byte("command-line-key"), stored, "lookup must return a key copy")
 
-	_, source, ok = cache.lookup("other")
+	_, source, ok = cache.snapshot().lookup("other")
 	require.True(t, ok)
 	assert.Equal(t, XeapiSessionSourceStateFile, source)
 
@@ -39,7 +39,7 @@ func TestXeapiSessionCachePrecedenceAndCoexistence(t *testing.T) {
 		"X-Encr-Ssid":  {"same"},
 		"X-Encr-Sskey": {"runtime-key-1234"},
 	}))
-	key, source, ok = cache.lookup("same")
+	key, source, ok = cache.snapshot().lookup("same")
 	require.True(t, ok)
 	assert.Equal(t, []byte("runtime-key-1234"), key)
 	assert.Equal(t, xeapiSessionSourceResponseHeader, source)
@@ -61,7 +61,7 @@ func TestXeapiSessionCacheRejectsInvalidHeadersWithoutOverwrite(t *testing.T) {
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "valid-key-123456")
 
-		key, source, ok := cache.lookup("session")
+		key, source, ok := cache.snapshot().lookup("session")
 		require.True(t, ok)
 		assert.Equal(t, []byte("valid-key-123456"), key)
 		assert.Equal(t, XeapiSessionSourceCommandLine, source)
@@ -81,7 +81,7 @@ func TestXeapiSessionCacheSessionIDBoundary(t *testing.T) {
 		"X-Encr-Sskey": {key},
 	}))
 
-	storedKey, source, ok := cache.lookup(id)
+	storedKey, source, ok := cache.snapshot().lookup(id)
 	require.True(t, ok)
 	assert.Equal(t, []byte(key), storedKey)
 	assert.Equal(t, xeapiSessionSourceResponseHeader, source)
@@ -97,7 +97,7 @@ func TestXeapiSessionCacheSessionIDBoundary(t *testing.T) {
 	assert.NotContains(t, err.Error(), "fedcba9876543210")
 	assert.Same(t, view, cache.snapshot(), "a rejected update must not publish a snapshot")
 
-	storedKey, source, ok = cache.lookup(id)
+	storedKey, source, ok = cache.snapshot().lookup(id)
 	require.True(t, ok)
 	assert.Equal(t, []byte(key), storedKey)
 	assert.Equal(t, xeapiSessionSourceResponseHeader, source)
@@ -128,15 +128,15 @@ func TestXeapiSessionCacheIdenticalUpdateReusesSnapshotAndRefreshesEviction(t *t
 	assert.Same(t, view, cache.snapshot(), "an identical update must not rebuild the snapshot")
 	require.True(t, cache.store("third", key, "test"))
 
-	_, _, ok := cache.lookup("second")
+	_, _, ok := cache.snapshot().lookup("second")
 	assert.False(t, ok, "the identical update must still refresh eviction order")
-	_, _, ok = cache.lookup("first")
+	_, _, ok = cache.snapshot().lookup("first")
 	assert.True(t, ok)
 
 	view = cache.snapshot()
 	require.True(t, cache.store("first", key, "updated"))
 	assert.NotSame(t, view, cache.snapshot(), "a source change must publish a snapshot")
-	_, source, ok := cache.lookup("first")
+	_, source, ok := cache.snapshot().lookup("first")
 	require.True(t, ok)
 	assert.Equal(t, "updated", source)
 
@@ -144,7 +144,7 @@ func TestXeapiSessionCacheIdenticalUpdateReusesSnapshotAndRefreshesEviction(t *t
 	replacementKey := []byte("fedcba9876543210")
 	require.True(t, cache.store("first", replacementKey, "updated"))
 	assert.NotSame(t, view, cache.snapshot(), "a key change must publish a snapshot")
-	storedKey, _, ok := cache.lookup("first")
+	storedKey, _, ok := cache.snapshot().lookup("first")
 	require.True(t, ok)
 	assert.Equal(t, replacementKey, storedKey)
 }
@@ -182,19 +182,19 @@ func TestXeapiSessionCacheEvictsLeastRecentlyUpdated(t *testing.T) {
 	cache.store("session-000", key, "updated")
 	cache.store("session-new", key, "test")
 
-	_, _, ok := cache.lookup("session-001")
+	_, _, ok := cache.snapshot().lookup("session-001")
 	assert.False(t, ok)
-	_, source, ok := cache.lookup("session-000")
+	_, source, ok := cache.snapshot().lookup("session-000")
 	require.True(t, ok)
 	assert.Equal(t, "updated", source)
 
-	_, _, ok = cache.lookup("session-new")
+	_, _, ok = cache.snapshot().lookup("session-new")
 	assert.True(t, ok)
 
-	_, _, ok = cache.lookup("session-002")
+	_, _, ok = cache.snapshot().lookup("session-002")
 	require.True(t, ok)
 	cache.store("session-newer", key, "test")
-	_, _, ok = cache.lookup("session-002")
+	_, _, ok = cache.snapshot().lookup("session-002")
 	assert.False(t, ok, "lookup must not refresh update-based eviction order")
 }
 
@@ -213,7 +213,7 @@ func TestXeapiSessionCacheConcurrentAccess(t *testing.T) {
 			for i := range 100 {
 				id := fmt.Sprintf("session-%d-%d", worker, i%8)
 				cache.store(id, []byte("0123456789abcdef"), "concurrent")
-				_, _, _ = cache.lookup(id)
+				_, _, _ = cache.snapshot().lookup(id)
 			}
 		}(worker)
 	}

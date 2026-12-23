@@ -502,20 +502,6 @@ func TestCookieConcurrentClose(t *testing.T) {
 	}
 }
 
-func validRuntimeEntry(name string, sequence uint64, creation time.Time) entry {
-	return entry{
-		Name:       name,
-		Value:      "value",
-		Domain:     "example.com",
-		Path:       "/",
-		HostOnly:   true,
-		Expires:    endOfTime,
-		Creation:   creation,
-		LastAccess: creation,
-		seqNum:     sequence,
-	}
-}
-
 type blockingPublicSuffixList struct {
 	enterOnce   sync.Once
 	releaseOnce sync.Once
@@ -540,103 +526,6 @@ func (p *blockingPublicSuffixList) unblock() {
 	p.releaseOnce.Do(func() {
 		close(p.release)
 	})
-}
-
-func waitForSignal(t *testing.T, signal <-chan struct{}, description string) {
-	t.Helper()
-
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-
-	select {
-	case <-signal:
-	case <-timer.C:
-		t.Fatalf("timed out waiting for %s", description)
-	}
-}
-
-func persistedEntries(entries ...entry) map[string]map[string]Entry {
-	content := make(map[string]map[string]Entry)
-
-	for i := range entries {
-		e := &entries[i]
-
-		bucket := jarKey(e.Domain, publicsuffix.List)
-		if content[bucket] == nil {
-			content[bucket] = make(map[string]Entry)
-		}
-
-		content[bucket][e.id()] = e.persistedEntry()
-	}
-
-	return content
-}
-
-func writePersistedEntries(t *testing.T, path string, content map[string]map[string]Entry) []byte {
-	t.Helper()
-
-	data, err := json.Marshal(content)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, data, 0o600))
-
-	return data
-}
-
-func findRuntimeEntry(t *testing.T, jar *Cookie, name string) entry {
-	t.Helper()
-
-	jar.jar.mu.Lock()
-	defer jar.jar.mu.Unlock()
-
-	for _, entries := range jar.jar.entries {
-		for id := range entries {
-			e := entries[id]
-			if e.Name == name {
-				return e
-			}
-		}
-	}
-
-	t.Fatalf("cookie entry %q not found", name)
-
-	return entry{}
-}
-
-func assertRuntimeEntryMissing(t *testing.T, jar *Cookie, name string) {
-	t.Helper()
-
-	jar.jar.mu.Lock()
-	defer jar.jar.mu.Unlock()
-
-	for _, entries := range jar.jar.entries {
-		for id := range entries {
-			e := entries[id]
-			assert.NotEqual(t, name, e.Name)
-		}
-	}
-}
-
-func assertCookieFileMode(t *testing.T, path string) {
-	t.Helper()
-
-	if runtime.GOOS == "windows" {
-		return
-	}
-
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-}
-
-func assertNoTemporaryCookieFiles(t *testing.T, dir string) {
-	t.Helper()
-
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-
-	for _, e := range entries {
-		assert.False(t, strings.HasPrefix(e.Name(), ".cookie.json-"), e.Name())
-	}
 }
 
 func TestEntryUnmarshalRequiresLegacyFields(t *testing.T) {
@@ -794,51 +683,6 @@ func TestNewCookieLoadsExplicitFalseScopeFields(t *testing.T) {
 	cookies := jar.Cookies(u)
 	require.Len(t, cookies, 1)
 	assert.Equal(t, "token", cookies[0].Name)
-}
-
-func validEntryJSONFields() map[string]any {
-	return map[string]any{
-		"Name":       "token",
-		"Value":      "top-secret-value",
-		"Quoted":     true,
-		"Domain":     "example.com",
-		"Path":       "/",
-		"SameSite":   "SameSite=None",
-		"Secure":     true,
-		"HttpOnly":   true,
-		"Persistent": false,
-		"HostOnly":   true,
-		"Expires":    "9999-12-31T23:59:59Z",
-		"Creation":   "2026-08-03T12:00:00Z",
-		"LastAccess": "2026-08-03T12:00:00Z",
-		"SeqNum":     uint64(0),
-	}
-}
-
-func marshalEntryJSON(t *testing.T, fields map[string]any) []byte {
-	t.Helper()
-
-	data, err := json.Marshal(fields)
-	require.NoError(t, err)
-
-	return data
-}
-
-func writeEntryJSONFile(t *testing.T, fields map[string]any) (string, []byte) {
-	t.Helper()
-
-	content := map[string]map[string]json.RawMessage{
-		"example.com": {
-			"example.com;/;token": marshalEntryJSON(t, fields),
-		},
-	}
-	data, err := json.Marshal(content)
-	require.NoError(t, err)
-
-	path := filepath.Join(t.TempDir(), "cookie.json")
-	require.NoError(t, os.WriteFile(path, data, 0o600))
-
-	return path, data
 }
 
 type emptyStateRestorePSL struct{}
@@ -1171,4 +1015,160 @@ func assertNormalizedPathOrder(t *testing.T, jar *Cookie) {
 		[]string{"deep-a", "deep-b", "root-a", "root-b"},
 		cookieNames(jar.Cookies(mustCookieURL(t, "https://example.com/deep/item"))),
 	)
+}
+
+func validRuntimeEntry(name string, sequence uint64, creation time.Time) entry {
+	return entry{
+		Name:       name,
+		Value:      "value",
+		Domain:     "example.com",
+		Path:       "/",
+		HostOnly:   true,
+		Expires:    endOfTime,
+		Creation:   creation,
+		LastAccess: creation,
+		seqNum:     sequence,
+	}
+}
+
+func waitForSignal(t *testing.T, signal <-chan struct{}, description string) {
+	t.Helper()
+
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+
+	select {
+	case <-signal:
+	case <-timer.C:
+		t.Fatalf("timed out waiting for %s", description)
+	}
+}
+
+func persistedEntries(entries ...entry) map[string]map[string]Entry {
+	content := make(map[string]map[string]Entry)
+
+	for i := range entries {
+		e := &entries[i]
+
+		bucket := jarKey(e.Domain, publicsuffix.List)
+		if content[bucket] == nil {
+			content[bucket] = make(map[string]Entry)
+		}
+
+		content[bucket][e.id()] = e.persistedEntry()
+	}
+
+	return content
+}
+
+func writePersistedEntries(t *testing.T, path string, content map[string]map[string]Entry) []byte {
+	t.Helper()
+
+	data, err := json.Marshal(content)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	return data
+}
+
+func findRuntimeEntry(t *testing.T, jar *Cookie, name string) entry {
+	t.Helper()
+
+	jar.jar.mu.Lock()
+	defer jar.jar.mu.Unlock()
+
+	for _, entries := range jar.jar.entries {
+		for id := range entries {
+			e := entries[id]
+			if e.Name == name {
+				return e
+			}
+		}
+	}
+
+	t.Fatalf("cookie entry %q not found", name)
+
+	return entry{}
+}
+
+func assertRuntimeEntryMissing(t *testing.T, jar *Cookie, name string) {
+	t.Helper()
+
+	jar.jar.mu.Lock()
+	defer jar.jar.mu.Unlock()
+
+	for _, entries := range jar.jar.entries {
+		for id := range entries {
+			e := entries[id]
+			assert.NotEqual(t, name, e.Name)
+		}
+	}
+}
+
+func assertCookieFileMode(t *testing.T, path string) {
+	t.Helper()
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func assertNoTemporaryCookieFiles(t *testing.T, dir string) {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+
+	for _, e := range entries {
+		assert.False(t, strings.HasPrefix(e.Name(), ".cookie.json-"), e.Name())
+	}
+}
+
+func validEntryJSONFields() map[string]any {
+	return map[string]any{
+		"Name":       "token",
+		"Value":      "top-secret-value",
+		"Quoted":     true,
+		"Domain":     "example.com",
+		"Path":       "/",
+		"SameSite":   "SameSite=None",
+		"Secure":     true,
+		"HttpOnly":   true,
+		"Persistent": false,
+		"HostOnly":   true,
+		"Expires":    "9999-12-31T23:59:59Z",
+		"Creation":   "2026-08-03T12:00:00Z",
+		"LastAccess": "2026-08-03T12:00:00Z",
+		"SeqNum":     uint64(0),
+	}
+}
+
+func marshalEntryJSON(t *testing.T, fields map[string]any) []byte {
+	t.Helper()
+
+	data, err := json.Marshal(fields)
+	require.NoError(t, err)
+
+	return data
+}
+
+func writeEntryJSONFile(t *testing.T, fields map[string]any) (string, []byte) {
+	t.Helper()
+
+	content := map[string]map[string]json.RawMessage{
+		"example.com": {
+			"example.com;/;token": marshalEntryJSON(t, fields),
+		},
+	}
+	data, err := json.Marshal(content)
+	require.NoError(t, err)
+
+	path := filepath.Join(t.TempDir(), "cookie.json")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	return path, data
 }
