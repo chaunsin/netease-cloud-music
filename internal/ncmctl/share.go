@@ -99,12 +99,12 @@ func (c *DailySongShare) addFlags() {
 	f.StringVarP(&c.opts.Title, "title", "t", "", "note title; default is 今日推荐：<song name>")
 	f.StringVarP(&c.opts.Message, "message", "m", "", "note message; must contain at least 10 Unicode characters")
 	f.BoolVarP(&c.opts.Draw, "draw", "d", true, "draw available rewards after publish")
-	f.BoolVarP(&c.opts.Delete, "delete", "D", false, "delete this note after a successful lottery; may affect full attendance")
-	f.BoolVar(&c.opts.DryRun, "dry-run", false, "read state and prepare text without changing account state or uploading")
+	f.BoolVarP(&c.opts.Delete, "delete", "D", false, "delete only the note published by this run (unavailable with status or draw, may affect full attendance)")
+	f.BoolVar(&c.opts.DryRun, "dry-run", false, "preview a note without changing account state or uploading (unavailable with status or draw)")
 	f.Int64VarP(&c.opts.Count, "count", "n", 0, "number of draws (1-8); default uses all server-reported chances")
 }
 
-func (c *DailySongShare) validateFlags(parent bool) error {
+func (c *DailySongShare) validateFlags(command string) error {
 	if c.opts.SongID < 0 || (c.opts.SongID == 0 && c.cmd.Flags().Changed("song-id")) {
 		return errors.New("song-id must be a positive integer")
 	}
@@ -113,22 +113,25 @@ func (c *DailySongShare) validateFlags(parent bool) error {
 		return err
 	}
 
-	// if c.opts.Delete && (!parent || !c.opts.Draw) {
-	// 	return errors.New("--delete requires the publish command with --draw enabled")
-	// }
-
 	if c.opts.countSet && (c.opts.Count < 1 || c.opts.Count > 8) {
 		return errors.New("count must be between 1 and 8")
 	}
 
-	if !parent && (c.opts.DryRun || c.opts.Delete) {
-		return errors.New("flag is only valid for the publish command")
+	if command != "share" {
+		switch {
+		case c.opts.Delete && c.opts.DryRun:
+			return fmt.Errorf("'%s' does not support --delete or --dry-run", command)
+		case c.opts.Delete:
+			return fmt.Errorf("--delete cannot be used with '%s'. 'ncmctl share --delete' deletes only the note it publishes", command)
+		case c.opts.DryRun:
+			return fmt.Errorf("--dry-run cannot be used with '%s'. Use 'ncmctl share --dry-run' to preview a note without publishing", command)
+		}
 	}
 	return nil
 }
 
 func (c *DailySongShare) validate() error {
-	return c.validateFlags(true)
+	return c.validateFlags("share")
 }
 
 func (c *DailySongShare) load(ctx context.Context) (*api.Client, *weapi.Api, *eapi.Api, *eapi.DailySongShareRegistrationGuideResp, error) {
@@ -192,7 +195,7 @@ func (c *DailySongShare) guide(ctx context.Context, e *eapi.Api) (*eapi.DailySon
 }
 
 func (c *DailySongShare) executeStatus(ctx context.Context) error {
-	if err := c.validateFlags(false); err != nil {
+	if err := c.validateFlags("share status"); err != nil {
 		return err
 	}
 
@@ -207,7 +210,7 @@ func (c *DailySongShare) executeStatus(ctx context.Context) error {
 }
 
 func (c *DailySongShare) executeDraw(ctx context.Context) error {
-	if err := c.validateFlags(false); err != nil {
+	if err := c.validateFlags("share draw"); err != nil {
 		return err
 	}
 
@@ -226,7 +229,7 @@ func (c *DailySongShare) executeDraw(ctx context.Context) error {
 }
 
 func (c *DailySongShare) execute(ctx context.Context) error {
-	if err := c.validateFlags(true); err != nil {
+	if err := c.validate(); err != nil {
 		return err
 	}
 

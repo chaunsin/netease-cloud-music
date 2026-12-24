@@ -220,12 +220,48 @@ func TestFansGroupHonorsPlainResponseMode(t *testing.T) {
 	assertEAPIResponseEncrypted(t, transport.payload, false)
 }
 
-func TestFansGroupUserGroupsGetDefaultsPlainResponse(t *testing.T) {
-	client, transport := newOfflineEAPIClient(t, []byte(`{"code":200,"data":{"groups":[]}}`))
+func TestFansGroupUserGroupsGetResponseMode(t *testing.T) {
+	tests := []struct {
+		name          string
+		req           func() *FansGroupUserGroupsGetReq
+		responseBody  func(*testing.T) []byte
+		wantEncrypted bool
+	}{
+		{
+			name: "zero value defaults to encrypted response",
+			req:  func() *FansGroupUserGroupsGetReq { return &FansGroupUserGroupsGetReq{} },
+			responseBody: func(t *testing.T) []byte {
+				t.Helper()
 
-	_, err := New(client).FansGroupUserGroupsGet(context.Background(), &FansGroupUserGroupsGetReq{})
-	require.NoError(t, err)
-	assertEAPIResponseEncrypted(t, transport.payload, false)
+				return encryptXeapiTestResponse(t, []byte(`{"code":200,"data":{"groups":[]}}`))
+			},
+			wantEncrypted: true,
+		},
+		{
+			name: "explicit plaintext response",
+			req: func() *FansGroupUserGroupsGetReq {
+				req := &FansGroupUserGroupsGetReq{}
+				req.SetResponseEncrypted(false)
+				return req
+			},
+			responseBody: func(*testing.T) []byte {
+				return []byte(`{"code":200,"data":{"groups":[]}}`)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client, transport := newOfflineEAPIClient(t, tt.responseBody(t))
+			req := tt.req()
+
+			resp, err := New(client).FansGroupUserGroupsGet(context.Background(), req)
+			require.NoError(t, err)
+			assert.Equal(t, 200, resp.Code)
+			assertEAPIResponseEncrypted(t, transport.payload, tt.wantEncrypted)
+			assert.Equal(t, "/eapi/social/fansgroup/bff/user/groups/get", transport.path)
+		})
+	}
 }
 
 type recordingEAPITransport struct {

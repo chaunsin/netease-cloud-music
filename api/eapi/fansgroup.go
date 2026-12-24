@@ -784,15 +784,9 @@ type FansGroupUserGroupsGetResp struct {
 }
 
 // FansGroupUserGroupsGet 获取当前登录用户已加入的乐迷团列表.
-// 该接口路径为 /api/... 而非 /eapi/..., EAPI 摘要必须使用实际请求路径.
 func (a *Api) FansGroupUserGroupsGet(ctx context.Context, req *FansGroupUserGroupsGetReq) (*FansGroupUserGroupsGetResp, error) {
-	// 该接口不返回加密响应, 未显式指定 e_r 时默认按明文处理
-	if req != nil && req.ER == nil {
-		req.SetResponseEncrypted(false)
-	}
-
 	var (
-		url   = "https://music.163.com/api/social/fansgroup/bff/user/groups/get"
+		url   = "https://interface3.music.163.com/eapi/social/fansgroup/bff/user/groups/get"
 		reply FansGroupUserGroupsGetResp
 		opts  = api.NewOptions("eapi.FansGroupUserGroupsGet").SetEAPI()
 	)

@@ -1,6 +1,6 @@
 # 🎵 netease-cloud-music
 
-[![GoDoc](https://godoc.org/github.com/chaunsin/netease-cloud-music?status.svg)](https://godoc.org/github.com/chaunsin/netease-cloud-music) [![ci](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml/badge.svg)](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml) [![coverage](https://codecov.io/gh/chaunsin/netease-cloud-music/branch/master/graph/badge.svg)](https://codecov.io/gh/chaunsin/netease-cloud-music)
+[![GoDoc](https://godoc.org/github.com/chaunsin/netease-cloud-music?status.svg)](https://godoc.org/github.com/chaunsin/netease-cloud-music) [![Release](https://img.shields.io/github/v/release/chaunsin/netease-cloud-music)](https://github.com/chaunsin/netease-cloud-music/releases) [![ci](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml/badge.svg)](https://github.com/chaunsin/netease-cloud-music/actions/workflows/ci.yml) [![coverage](https://codecov.io/gh/chaunsin/netease-cloud-music/branch/master/graph/badge.svg)](https://codecov.io/gh/chaunsin/netease-cloud-music) [![Go Version](https://img.shields.io/github/go-mod/go-version/chaunsin/netease-cloud-music)](https://github.com/chaunsin/netease-cloud-music/blob/master/go.mod) [![License](https://img.shields.io/github/license/chaunsin/netease-cloud-music)](https://github.com/chaunsin/netease-cloud-music/blob/master/LICENSE)
 
 > 🚀 网易云音乐 Golang API 接口 + 命令行工具套件 + 一键完成每日任务
 
