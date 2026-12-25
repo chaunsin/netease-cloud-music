@@ -7,8 +7,10 @@ export IMAGE_NAME ?= chaunsin/ncmctl:$(IMAGE_VERSION)
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
 CURRENT_BRANCH := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null)
+BUILD_VERSION := $(or $(shell git describe --tags --exact-match 2>/dev/null),$(filter-out HEAD,$(CURRENT_BRANCH)))
 COMMIT_HASH := $(shell git rev-parse --short=7 HEAD 2>/dev/null)
 BUILD_TIME := $(shell date "+%Y-%m-%d %H:%M:%S%z")
+LDFLAGS := -X 'main.Version=$(BUILD_VERSION)' -X 'main.Commit=$(COMMIT_HASH)' -X 'main.BuildTime=$(BUILD_TIME)' -s -w
 
 GOLANGCI_LINT_VERSION_FILE := .golangci-version
 GOLANGCI_LINT_CONFIG := .golangci.yaml
@@ -48,12 +50,13 @@ help: ## 显示可用命令与常用变量
 ##@ 构建与安装
 
 build: buildinfo ## 编译本地可执行文件 ncmctl
-	CGO_ENABLED=0 go build -ldflags "-X 'main.Version=$(CURRENT_BRANCH)' -X 'main.Commit=$(COMMIT_HASH)' -X 'main.BuildTime=$(BUILD_TIME)' -s -w" -o ncmctl$(EXE) ./cmd/ncmctl
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o ncmctl$(EXE) ./cmd/ncmctl
 
-install: ## 安装 ncmctl 到 GOBIN / GOPATH/bin
-	CGO_ENABLED=0 go install ./cmd/ncmctl
+install: buildinfo ## 安装 ncmctl 到 GOBIN / GOPATH/bin
+	CGO_ENABLED=0 go install -ldflags "$(LDFLAGS)" ./cmd/ncmctl
 
-buildinfo: ## 打印当前分支、提交哈希和构建时间
+buildinfo: ## 打印当前版本、分支、提交哈希和构建时间
+	@echo "Current Version: $(BUILD_VERSION)"
 	@echo "Current Branch: $(CURRENT_BRANCH)"
 	@echo "Current Commit Hash: $(COMMIT_HASH)"
 	@echo "Current Build Time: $(BUILD_TIME)"

@@ -4,11 +4,14 @@
 package ncmctl
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -17,7 +20,12 @@ import (
 	"github.com/chaunsin/netease-cloud-music/pkg/utils"
 )
 
-const title = "                       _    _\n ___  ___  _____  ___ | |_ | |\n|   ||  _||     ||  _||  _|| |\n|_|_||___||_|_|_||___||_|  |_|\n"
+const (
+	title               = "                       _    _\n ___  ___  _____  ___ | |_ | |\n|   ||  _||     ||  _||  _|| |\n|_|_||___||_|_|_||___||_|  |_|\n"
+	defaultBuildVersion = "dev"
+	unknownBuildValue   = "unknown"
+	shortCommitLen      = 7
+)
 
 type RootOpts struct {
 	Debug  bool   // 是否开启命令行debug模式
@@ -117,6 +125,8 @@ func New() *Root {
 }
 
 func (c *Root) Version(version, buildTime, commitHash string) {
+	info, _ := debug.ReadBuildInfo()
+	version, buildTime, commitHash = resolveBuildInfo(version, buildTime, commitHash, info)
 	c.cmd.Version = fmt.Sprintf("%s\n Version: \t%s\n Go version: \t%s\n Git commit: \t%s\n OS/Arch: \t%s\n Build time: \t%s",
 		title, version, runtime.Version(), commitHash, runtime.GOOS+"/"+runtime.GOARCH, buildTime)
 }
@@ -126,22 +136,15 @@ func (c *Root) Add(command ...*cobra.Command) {
 }
 
 func (c *Root) Execute() {
-	if err := runWithCleanup(c.cmd.Execute, func() error {
-		return c.l.Close()
-	}); err != nil {
+	err := c.cmd.Execute()
+	if cleanupErr := c.l.Close(); cleanupErr != nil {
+		err = errors.Join(err, fmt.Errorf("cleanup: %w", cleanupErr))
+	}
+
+	if err != nil {
 		c.cmd.PrintErrln(err)
 		os.Exit(1)
 	}
-}
-
-func runWithCleanup(run, cleanup func() error) (err error) {
-	defer func() {
-		if cleanupErr := cleanup(); cleanupErr != nil {
-			err = errors.Join(err, fmt.Errorf("cleanup: %w", cleanupErr))
-		}
-	}()
-
-	return run()
 }
 
 func (c *Root) addFlags() {
@@ -164,4 +167,42 @@ func (c *Root) addFlags() {
 		config.HomeDir,
 		"OS home used for .ncmctl state and substituted for ${HOME} in configured runtime paths",
 	)
+}
+
+func resolveBuildInfo(version, buildTime, commitHash string, info *debug.BuildInfo) (string, string, string) {
+	version = strings.TrimSpace(version)
+	buildTime = strings.TrimSpace(buildTime)
+	commitHash = strings.TrimSpace(commitHash)
+
+	var mainVer, vcsRev, vcsTime string
+
+	if info != nil && (version == "" || buildTime == "" || commitHash == "") {
+		if v := strings.TrimSpace(info.Main.Version); v != "(devel)" {
+			mainVer = v
+		}
+
+		var vcsModified bool
+
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				vcsRev = strings.TrimSpace(setting.Value)
+			case "vcs.time":
+				vcsTime = strings.TrimSpace(setting.Value)
+			case "vcs.modified":
+				vcsModified = setting.Value == "true"
+			}
+		}
+
+		if vcsRev != "" {
+			vcsRev = vcsRev[:min(len(vcsRev), shortCommitLen)]
+			if vcsModified {
+				vcsRev += "-dirty"
+			}
+		}
+	}
+
+	return cmp.Or(version, mainVer, defaultBuildVersion),
+		cmp.Or(buildTime, vcsTime, unknownBuildValue),
+		cmp.Or(commitHash, vcsRev, unknownBuildValue)
 }

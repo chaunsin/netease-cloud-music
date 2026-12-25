@@ -4,12 +4,14 @@
 package ncmctl
 
 import (
+	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -206,30 +208,6 @@ func TestRootPreRunSetsNetworkRuntimeHome(t *testing.T) {
 	assert.Equal(t, filepath.Join(home, ".ncmctl", "cookie.json"), root.Cfg.Network.Cookie.Filepath)
 }
 
-func TestRunWithCleanupRunsAfterCommandError(t *testing.T) {
-	runErr := errors.New("command failed")
-	cleanupErr := errors.New("close failed")
-
-	var (
-		steps        []string
-		cleanupCalls int
-	)
-
-	err := runWithCleanup(func() error {
-		steps = append(steps, "run")
-		return runErr
-	}, func() error {
-		steps = append(steps, "cleanup")
-		cleanupCalls++
-		return cleanupErr
-	})
-
-	assert.Equal(t, []string{"run", "cleanup"}, steps)
-	assert.Equal(t, 1, cleanupCalls)
-	require.ErrorIs(t, err, runErr)
-	require.ErrorIs(t, err, cleanupErr)
-}
-
 func TestPartnerPropagatesCommandErrors(t *testing.T) {
 	t.Parallel()
 
@@ -387,6 +365,150 @@ func TestCloseAndRemoveLogoutState(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolveBuildInfo(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		version    string
+		buildTime  string
+		commitHash string
+		info       *debug.BuildInfo
+		wantVer    string
+		wantTime   string
+		wantCommit string
+	}{
+		{
+			name:       "ldflags take precedence over build info",
+			version:    "v0.8.1",
+			buildTime:  "2026-12-25 12:00:00+0800",
+			commitHash: "112051d",
+			info: &debug.BuildInfo{
+				Main: debug.Module{Version: "v0.9.0"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+					{Key: "vcs.time", Value: "2026-12-25T04:25:21Z"},
+					{Key: "vcs.modified", Value: "true"},
+				},
+			},
+			wantVer:    "v0.8.1",
+			wantTime:   "2026-12-25 12:00:00+0800",
+			wantCommit: "112051d",
+		},
+		{
+			name: "local vcs build populates version short commit and commit time",
+			info: &debug.BuildInfo{
+				Main: debug.Module{Version: "v0.8.2-0.20261225042521-112051d33293"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "112051d332936ccda82fe59f5cb4e8d0a8151901"},
+					{Key: "vcs.time", Value: "2026-12-25T04:25:21Z"},
+					{Key: "vcs.modified", Value: "false"},
+				},
+			},
+			wantVer:    "v0.8.2-0.20261225042521-112051d33293",
+			wantTime:   "2026-12-25T04:25:21Z",
+			wantCommit: "112051d",
+		},
+		{
+			name: "dirty local vcs build marks commit dirty",
+			info: &debug.BuildInfo{
+				Main: debug.Module{Version: "v0.8.2-0.20261225042521-112051d33293+dirty"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "112051d332936ccda82fe59f5cb4e8d0a8151901"},
+					{Key: "vcs.time", Value: "2026-12-25T04:25:21Z"},
+					{Key: "vcs.modified", Value: "true"},
+				},
+			},
+			wantVer:    "v0.8.2-0.20261225042521-112051d33293+dirty",
+			wantTime:   "2026-12-25T04:25:21Z",
+			wantCommit: "112051d-dirty",
+		},
+		{
+			name: "remote module install preserves tag version and falls back unknown commit and time",
+			info: &debug.BuildInfo{
+				Main: debug.Module{Version: "v0.8.1"},
+			},
+			wantVer:    "v0.8.1",
+			wantTime:   unknownBuildValue,
+			wantCommit: unknownBuildValue,
+		},
+		{
+			name: "devel module without vcs falls back to dev and unknown",
+			info: &debug.BuildInfo{
+				Main: debug.Module{Version: "(devel)"},
+			},
+			wantVer:    defaultBuildVersion,
+			wantTime:   unknownBuildValue,
+			wantCommit: unknownBuildValue,
+		},
+		{
+			name:       "partial injection keeps injected fields and fills missing ones",
+			version:    "  ",
+			buildTime:  "2026-12-25 12:00:00+0800",
+			commitHash: "",
+			info: &debug.BuildInfo{
+				Main: debug.Module{Version: "v0.8.1"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.revision", Value: "abc12"},
+					{Key: "vcs.time", Value: "2026-12-25T04:25:21Z"},
+				},
+			},
+			wantVer:    "v0.8.1",
+			wantTime:   "2026-12-25 12:00:00+0800",
+			wantCommit: "abc12",
+		},
+		{
+			name: "vcs modified without revision does not produce bare dirty commit",
+			info: &debug.BuildInfo{
+				Main: debug.Module{Version: "(devel)"},
+				Settings: []debug.BuildSetting{
+					{Key: "vcs.modified", Value: "true"},
+				},
+			},
+			wantVer:    defaultBuildVersion,
+			wantTime:   unknownBuildValue,
+			wantCommit: unknownBuildValue,
+		},
+		{
+			name:       "nil build info uses defaults",
+			wantVer:    defaultBuildVersion,
+			wantTime:   unknownBuildValue,
+			wantCommit: unknownBuildValue,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ver, buildTime, commit := resolveBuildInfo(tt.version, tt.buildTime, tt.commitHash, tt.info)
+
+			assert.Equal(t, tt.wantVer, ver)
+			assert.Equal(t, tt.wantTime, buildTime)
+			assert.Equal(t, tt.wantCommit, commit)
+		})
+	}
+}
+
+func TestRootVersionOutput(t *testing.T) {
+	t.Parallel()
+
+	root := New()
+	root.Version("v0.8.1", "2026-12-25 12:00:00+0800", "112051d")
+
+	var out bytes.Buffer
+	root.cmd.SetOut(&out)
+	root.cmd.SetArgs([]string{"--version"})
+	require.NoError(t, root.cmd.Execute())
+
+	got := out.String()
+	assert.Contains(t, got, " Version: \tv0.8.1\n")
+	assert.Contains(t, got, " Go version: \t"+runtime.Version()+"\n")
+	assert.Contains(t, got, " Git commit: \t112051d\n")
+	assert.Contains(t, got, " OS/Arch: \t"+runtime.GOOS+"/"+runtime.GOARCH+"\n")
+	assert.Contains(t, got, " Build time: \t2026-12-25 12:00:00+0800\n")
 }
 
 func commandByPath(t *testing.T, path []string) *cobra.Command {
