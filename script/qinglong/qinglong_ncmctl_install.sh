@@ -37,7 +37,9 @@ DOWNLOAD_TIMEOUT=300
 TEMP_ROOT="${TMPDIR:-/tmp}"
 
 # Release tag 使用 SemVer；该表达式同时供最终 URL 校验和防降级比较复用。
-SEMVER_PATTERN='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+# 纯数字预发布标识符不能带前导零，构建元数据不受此限制。
+SEMVER_PRE_ID='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+SEMVER_PATTERN="^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(${SEMVER_PRE_ID}(\.${SEMVER_PRE_ID})*))?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$"
 
 # 以下状态由主流程逐步填充，并由 EXIT trap 统一清理未完成的临时文件。
 ARCH="$(uname -m)"
@@ -274,6 +276,7 @@ curl_download() {
 
 # 只从当前仓库的直连或当前代理 URL 中提取完整 SemVer tag，拒绝外部仓库和额外路径参数。
 version_from_release_url() {
+    local LC_ALL=C
     local url="$1"
     local prefix="${2:-}"
     local version=""

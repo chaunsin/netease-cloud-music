@@ -122,6 +122,10 @@ cd netease-cloud-music && make build-image
 
 详见 👉 [青龙脚本安装指南](docs/qinglong.md)
 
+### 更新本地可执行文件
+
+`ncmctl update` 会从 GitHub Releases 下载并替换当前程序。默认先尝试内置镜像，只想直连 GitHub 时使用 `ncmctl update --proxy ""`。详见[更新说明](docs/usage.md#更新-ncmctl)。
+
 ---
 
 ## 🚀 使用指南

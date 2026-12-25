@@ -4,12 +4,34 @@
 package ncmctl
 
 import (
+	"bytes"
+	"io"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestCopyWithSHA256(t *testing.T) {
+	t.Parallel()
+
+	var dst bytes.Buffer
+
+	n, digest, err := copyWithSHA256(&dst, strings.NewReader("abc"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), n)
+	assert.Equal(t, "abc", dst.String())
+	assert.Equal(t, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", digest)
+
+	src := io.MultiReader(strings.NewReader("abc"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	n, digest, err = copyWithSHA256(io.Discard, src)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Equal(t, int64(3), n)
+	assert.Empty(t, digest)
+}
 
 func TestRelativePathDepth(t *testing.T) {
 	t.Parallel()

@@ -405,6 +405,10 @@ test_release_url_validation() {
 
     (
         source "$INSTALL_SCRIPT"
+        assert_equal "v1.2.3-01a+001" "$(version_from_release_url "$GITHUB_REPO_URL/releases/tag/v1.2.3-01a+001")"
+        if version_from_release_url "$GITHUB_REPO_URL/releases/tag/v1.2.3-rc.01" >/dev/null; then
+            fail "accepted a numeric prerelease identifier with a leading zero"
+        fi
         assert_equal "v1.2.3" "$(version_from_release_url \
             "${prefix}https://github.com/chaunsin/netease-cloud-music/releases/tag/v1.2.3" "$prefix")"
         assert_equal "v1.2.3-alpha.4" "$(version_from_release_url \
@@ -542,6 +546,11 @@ test_semver_comparison() {
         assert_equal "1" "$(compare_semver 2.0.0 1.99.99)"
         assert_equal "1" "$(compare_semver 1.2.3 1.2.3-rc.1)"
         assert_equal "-1" "$(compare_semver 1.2.3-alpha.2 1.2.3-alpha.10)"
+        assert_equal "-1" "$(compare_semver v1.2.3-0 1.2.3-1)"
+        assert_equal "0" "$(compare_semver v1.2.3-rc.01a+001 1.2.3-rc.01a)"
+        if compare_semver v1.2.3-01 1.2.3 >/dev/null || compare_semver 1.2.3 1.2.3-rc.00+1 >/dev/null; then
+            fail "accepted a numeric prerelease identifier with a leading zero"
+        fi
     )
 }
 

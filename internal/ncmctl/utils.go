@@ -5,6 +5,8 @@ package ncmctl
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -231,4 +233,15 @@ func sameSite(val string) http.SameSite {
 	default:
 		return http.SameSiteDefaultMode
 	}
+}
+
+// copyWithSHA256 在写入目标的同时计算摘要，复制失败时不返回部分数据的摘要。
+func copyWithSHA256(dst io.Writer, src io.Reader) (int64, string, error) {
+	h := sha256.New()
+
+	n, err := io.Copy(io.MultiWriter(dst, h), src)
+	if err != nil {
+		return n, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
 }

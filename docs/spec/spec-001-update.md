@@ -20,7 +20,7 @@
 | Decision | Choice | Rationale |
 |----------|--------|-----------|
 | 实现位置 | `internal/ncmctl/update.go` 单文件 + `update_test.go` | 与仓库命令布局一致（`download.go` 18KB 先例），命令逻辑仅 CLI 使用，无需下沉 `pkg/` |
-| SemVer 比较 | 手写 `compareSemver`，镜像脚本 `compare_semver` 语义 | go.mod 无 semver 依赖；仓库原则"几行代码能解决不添加新依赖"；行为与脚本事实源逐向量对齐 |
+| SemVer 比较 | 手写 `parseSemver` 和 `(*semver).Compare`，镜像脚本 `compare_semver` 语义 | go.mod 无 semver 依赖；仓库原则"几行代码能解决不添加新依赖"；行为与脚本事实源逐向量对齐 |
 | 本地版本获取 | 执行当前二进制 `--version` 解析 `Version:` 行 | PRD FR-01 明确要求与脚本 `binary_version` 一致；候选二进制复核同样需要 exec，两条路径复用同一函数 |
 | 安装位置 | `os.Executable()` 经 `filepath.EvalSymlinks` 解析后所在目录 | PRD "原子替换当前可执行文件"；解析符号链接避免替换链接本身 |
 | 锁 | 目标目录内原子 `mkdir` 锁目录，命名复用脚本的 `.ncmctl.install.lock` | 与青龙脚本同名使两者指向同一目录时互相排斥；脚本方案已生产验证（不依赖 flock） |
@@ -43,37 +43,24 @@
                        └── 本地: os.Executable() → 目录内 staging → rename 原子替换
 ```
 
-命令完全离线可诊断（本地版本读取不需要网络）；网络仅用于 release 解析与资产下载。不读取配置文件、不触碰 `.ncmctl` 状态目录（与现有 `download` 等命令的账号侧行为隔离）。
+本地版本读取无需网络。根命令仍执行配置校验和日志初始化，指定 `--config` 会加载配置文件。更新逻辑只访问发布元数据与资产，无需网易云音乐账号或 Cookie。
 
 ### 2.2 Component Design
 
-新增 `Update` 命令类型，遵循仓库命令模式（`NewXxx(root *Root, l *log.Logger)` + `Command()` + `Add()`，参考 `logout.go`）：
+`NewUpdate(root *Root)` 保存根命令引用，通过 `addFlags()` 将 `--proxy` 绑定到 `UpdateOpts.Proxy`，由 `RunE` 调用 `execute(ctx)`。每个命令实例独立持有 HTTP 客户端和版本探测函数，测试可以分别模拟网络与进程行为。
 
-```go
-type UpdateOpts struct {
-    Proxy string // --proxy，空格分隔的 HTTPS 代理前缀；显式空值 = 仅直连
-}
-
-type Update struct {
-    root *Root
-    cmd  *cobra.Command
-    l    *log.Logger
-    opts UpdateOpts
-}
-```
-
-逻辑层拆为可单测的纯函数（全部无网络/无副作用依赖）：
+以下函数可用本地数据和临时文件独立验证。
 
 | 函数 | 职责 | 对应脚本 |
 |------|------|----------|
 | `assetName(goos, goarch, goarm string) (string, error)` | 平台 → GoReleaser 资产名 | `map_architecture` |
-| `parseVersionLine(output string) (string, error)` | `--version` 输出 → `Version:` 行 | `binary_version` |
-| `compareSemver(left, right string) (int, error)` | SemVer 比较，返回 -1/0/1 | `compare_semver` |
-| `validateProxy(prefix string) error` | HTTPS 代理前缀校验 | `validate_https_proxy` |
+| `binaryVersion(ctx context.Context, binaryPath string) (string, error)` | `--version` 输出 → `Version:` 行 | `binary_version` |
+| `parseSemver` 和 `(*semver).Compare` | SemVer 比较，返回 -1/0/1 | `compare_semver` |
+| `validateProxy(prefix string) (string, error)` | HTTPS 代理前缀校验 | `validate_https_proxy` |
 | `routeName(prefix string) string` | 日志脱敏显示（authority） | `route_name` |
-| `checksumFromManifest(r io.Reader, asset string) (string, error)` | checksums 清单 → 目标资产 64 位 hex | `checksum_from_manifest` |
+| `checksumFromManifest(filename, asset string) (string, error)` | checksums 清单 → 目标资产 64 位 hex | `checksum_from_manifest` |
 
-有状态编排保留在 `Update` 方法内（`execute`、`resolveLatestVersion`、`downloadAndVerify`、`install`），各方法共享一个 `updateState` 结构体（routes、latest、asset、staging 路径等），便于 defer 统一清理。
+`Update.run` 通过 `updateState` 跟踪路由、版本、归档名和文件路径。`install` 分别返回是否完成替换和错误，解锁失败不会改变已发生的替换。
 
 ### 2.3 Module Interactions
 
@@ -82,16 +69,17 @@ type Update struct {
 ```
 execute(ctx):
   ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM); defer stop()
-  defer cleanup()                      // 临时目录 / staging / 锁，与脚本 EXIT trap 等价
-  routes = buildRoutes(opts)           // 校验失败 → 快速失败
+  routes = buildRoutes(proxy, proxyChanged)
   latest = resolveLatestVersion(ctx, routes)   // FR-01；全部失败 → 报错退出
-  if upToDate(localVersion, latest):   // 相等/更高 → 提示退出；非 SemVer/读不出 → 允许重装
-      return nil
+  proceed, err = shouldInstall(ctx, state)
+  if err != nil or !proceed: return err
+  创建临时目录并登记退出清理，安装锁由 install 持有和释放
   staged = downloadAndVerify(ctx, routes, latest) // FR-03 + FR-04 解压复核；全部失败 → 报错退出
-  install(ctx, staged, latest)         // FR-04 锁内复查 → 原子替换 → 输出新版本
+  replaced, err = install(ctx, state)
+  清理临时目录及未换入的候选文件，按替换结果和清理结果报告状态
 ```
 
-命令注册：`ncmctl.go` `New()` 中追加 `c.Add(NewUpdate(c, &c.l).Command())`。
+根命令在 `New()` 中调用 `c.Add(NewUpdate(c).Command())`。
 
 ### 2.4 File Structure
 
@@ -101,8 +89,8 @@ internal/ncmctl/
 ├── ncmctl_test.go   [modified]  TestCommandHelpContract / TestCommandPositionalArgumentContract /
 │                                TestCommandFlagDescriptionsExplainConstraints 追加 update 条目
 ├── update.go        [new]      Update 命令 + 编排 + 纯函数（资产映射/SemVer/代理校验/checksums 解析）
-├── update_replace_unix.go   [new]  build !windows：os.Rename 直接覆盖
-├── update_replace_windows.go [new] build windows：三步替换 + 回滚
+├── utils.go                    copyWithSHA256 流式复制与校验
+├── utils_test.go               摘要及复制错误测试
 └── update_test.go   [new]      单元 + httptest 集成测试（见 §9）
 docs/usage.md        [modified]  命令副作用清单表补充 update 行（来源 GitHub Releases、替换本地可执行文件）
 ```
@@ -151,10 +139,10 @@ N/A。
 
 ### 4.3 HTTP 行为约束
 
-- 仅 HTTPS：代理前缀强制 `https://`；重定向目标非 HTTPS 直接拒绝（`CheckRedirect` 校验），最终 URL scheme 复核
+- 仅允许 HTTPS。重定向目标协议不符或 `len(via) >= 10` 时终止该路由。每次重定向都移除 `Referer`，防止转发私有代理路径及签名下载地址。
 - 请求级超时：连接 10s / 元数据 30s / 归档 300s（脚本 `CONNECT_TIMEOUT/METADATA_TIMEOUT/DOWNLOAD_TIMEOUT` 约定）
 - HTTP 非 2xx 视为失败（对齐 curl `--fail`）
-- 归档下载写入 `<tmp>/<asset>.part`，全部校验通过后才改名为正式文件；失败即删除 `.part`
+- 归档以 `<tmp>/<asset>.part` 保存，校验通过后按原始扩展名解包。仅通过版本复核的暂存程序可替换目标文件。
 
 ### 4.4 Breaking Changes
 
@@ -185,8 +173,9 @@ ARCH: amd64→x86_64, 386→i386, arm→armv6(goarm=6), arm64→arm64,
 **5.1.3 SemVer 比较**（镜像脚本 `compare_semver`，语义逐条对齐）
 
 ```
-输入剥 v 前缀；非法 SemVer → error（调用方按"非 SemVer → 重装"处理）
-1. MAJOR.MINOR.PATCH 按十进制数值比较（Go 直接用整数解析，天然无溢出问题）
+发布标签必须以 v 开头。本地版本的 v 可省略。非法发布标签触发路由回退，非法本地版本允许提示后重装。
+纯数字预发布标识符禁止前导零，拒绝 -01 和 -rc.00，接受 -0、-01a 和 +001。
+1. MAJOR.MINOR.PATCH 按十进制数值比较（先比较有效数字长度，再比较等长数字串，避免整型溢出）
 2. 核心相同：无预发布 > 有预发布；同为预发布时逐标识符比较：
    数字标识符按数值比较；数字 < 字母数字；字母数字按 ASCII 字典序
 3. 构建元数据 (+build) 不参与比较（v1.2.3 == 1.2.3+build.7）
@@ -201,10 +190,10 @@ ARCH: amd64→x86_64, 386→i386, arm→armv6(goarm=6), arm64→arm64,
 ```
 对每个 --proxy 值按空白拆分（strings.Fields）：
 - url.Parse 成功且 scheme == "https"
-- 无 userinfo（拒绝 http://user:pass@host）
+- 不接受用户信息、查询参数、片段或空端口，保留路径中的合法百分号编码
 - Host 非空；端口（如有）为 1..65535 的十进制数字；hostname 无空白字符
 - 允许路径前缀（如 https://proxy.example/private-token/），拼接 URL 时保留
-- 规范化：TrimRight(prefix, "/") + "/" 后再拼接（对齐脚本"统一补齐末尾斜杠"）
+- 规范化：TrimRight(u.String(), "/") + "/" 后再拼接（对齐脚本"统一补齐末尾斜杠"）
 任一非法 → 快速失败："invalid HTTPS proxy at position N: <原因>"（原因不包含用户输入原文中的敏感段）
 ```
 
@@ -238,21 +227,21 @@ for route in routes:
 ```
 for route in routes:
     1. 经 route 下载 checksums 清单到 <tmp>/<name>.part → checksumFromManifest
-       缺条目/非法 → 删 .part，下一路由
+       缺条目/非法 → 下一路由
     2. 经 route 下载归档到 <tmp>/<asset>.part（归档 300s 超时）
-    3. sha256(.part) == 期望值？否 → 删 .part，下一路由（"SHA-256 verification failed via <route>"）
+    3. 写入时计算 SHA-256，关闭文件后比对。摘要不匹配则切换路由（"SHA-256 verification failed via <route>"）
     4. 归档必须包含二进制条目：名称完全匹配（Windows 为 ncmctl.exe）、
        常规文件、非符号链接、路径穿越防护（entry name Clean 后不得含 .. 或为绝对路径）
-       不满足 → 删 .part，下一路由
+       不满足 → 下一路由
     5. 解压二进制到目标目录 staging 文件（os.CreateTemp(dir, ".ncmctl.update-*")，
        同文件系统，兼容 TMPDIR noexec 环境；对齐脚本把候选文件放进 INSTALL_DIR）
-       chmod 0755 → 执行 staging --version → parseVersionLine
+       chmod 0755 → Sync → 关闭文件 → binaryVersion(ctx, staged)
        版本去 v 后与目标 release 不一致 → 删 staging，下一路由
     6. 返回 staging 路径
 全部路由失败 → error "Unable to download a valid <asset> from any configured route"
 ```
 
-关键不变式：checksums 与归档**必须经同一路由**获取（PRD 关键决策点 2，防拼接攻击）。
+清单和归档**必须经同一路由**获取。重试时重新下载两个文件，结束时统一清理临时目录。取消或本地文件读写失败时立即退出。候选版本不匹配、探测超时或无法执行时，先清理候选再换路由。候选已消失视为清理完成，其他删除错误会中止更新。
 
 **5.1.8 安装**（对齐脚本 `acquire_install_lock` + `install_binary`）
 
@@ -261,22 +250,18 @@ target = EvalSymlinks(os.Executable())（失败用原值）；dir = filepath.Dir
 lockDir = dir + "/.ncmctl.install.lock"
 1. os.Mkdir(lockDir)：已存在 → error "Unable to acquire installation lock <lockDir>;
    another installer may be running (remove a stale lock only after verifying no installer is active)"
-2. 锁内复查 upToDate(local, latest)（staging 期间目标可能已被并发升级）：
+2. 锁内再次调用 shouldInstall，防止覆盖并发安装的新版本
    已不落后 → 释放锁，成功退出（对齐脚本 test_concurrent_upgrade_does_not_downgrade）
-3. replaceExecutable(target, staged)：
+3. 首次 rename 前检查取消状态，开始替换后必须完成替换或回滚
    Unix (!windows):  os.Rename(staged, target)          // 同目录原子覆盖，运行中可覆盖
-   Windows:          target 缺失（上次替换中途失败的自愈）→ 直接 rename staged→target
-                     os.Rename(target, target+".old")
-                     os.Rename(staged, target)
-                     os.Remove(target+".old")            // 运行中必然失败 → 告警降级
-                     任一步失败：若 target 缺失且 .old 存在 → rename 回滚 .old；
-                     仍失败 → error 并给出手动升级指引
-   .old 删除失败：新二进制已就位，仅告警 "The previous binary could not be removed
-                 (<target>.old); the leftover will be replaced by the next update."
-                 视为成功；残留文件由下次升级覆盖
-4. rmdir 释放锁（defer 兜底：仅当锁由本进程持有且未释放）
-5. 输出 "ncmctl installed successfully at <target> (version: <latest>)."
-   + "Restart ncmctl to use the new version."（对齐脚本措辞 + 重启提示）
+   Windows 调用 replaceWindowsExecutable
+      target 存在时先移至 .old，缺失时保留上次的 .old 并直接尝试换入
+      换入失败且 target 仍缺失时，只回滚本次移开的旧文件
+      回滚失败时报告替换错误、回滚错误、.old 路径和手动升级指引
+      换入成功后删除 .old，包括上次遗留的备份。文件不存在时跳过，其他删除错误仅告警
+4. 释放本进程取得的锁，清理临时目录
+5. 已替换且清理完成时才输出成功和重启提示。已替换但解锁或临时目录清理失败时，
+   返回非零状态，明确说明已安装的版本、目标路径和清理错误
 ```
 
 staging 与 target 同目录 ⇒ rename 不跨文件系统（PRD 关键决策点 4）。
@@ -284,9 +269,11 @@ staging 与 target 同目录 ⇒ rename 不跨文件系统（PRD 关键决策点
 **5.1.9 防降级判定**（对齐脚本 `is_up_to_date`）
 
 ```
-local = exec(当前二进制, "--version") → parseVersionLine
+latest 非法 → 停止安装
+local = binaryVersion(ctx, 当前二进制)
+用户取消或本地探测超时 → 保留现有程序并返回错误
 读取失败     → 提示 "Unable to read the installed version; reinstalling." → 允许重装
-compareSemver(local, latest) error → 提示 "Installed version <local> is not valid SemVer;
+本地版本非 SemVer → 提示 "Installed version <local> is not valid SemVer;
                                       reinstalling <latest>." → 允许重装      [澄清确认]
 == 0 → "ncmctl is up-to-date (version: <local>)." → 成功退出（零下载流量）
 > 0  → "Installed version <local> is newer than GitHub Release <latest>; skipping downgrade."
@@ -326,17 +313,18 @@ for each route (含最后的直连):
 | 场景 | 处理 |
 |------|------|
 | 本地版本非 SemVer（`make build` 注入分支名） | 提示后允许重装 latest（§5.1.9，用户已确认） |
-| 本地二进制 `--version` 执行失败/无 Version 行 | 提示后允许重装 |
+| 本地二进制 `--version` 执行失败或无 Version 行 | 除取消和超时外，提示后允许重装 |
+| 版本探测超时 | 每次探测含 ETXTBSY 退避共用 10 秒，管道收尾限制为 1 秒。本地探测超时中止更新，候选探测超时换路由 |
 | 代理跳回 github.com（转发后 302） | 最终 URL 按直连 tag 前缀校验，仍只接受本仓库 |
 | 代理返回停靠页/外部仓库/带 query 的 tag URL | 视为解析失败，切路由 |
 | 归档含篡改内容但 SHA-256 恰好匹配 | 归档结构校验 + 候选版本复核兜底（双层防线） |
 | staging 校验期间另一进程完成升级 | 锁内复查版本，拒绝覆盖更新版本 |
 | 锁目录残留（进程被杀） | 快速失败 + 提示人工确认后清理（对齐脚本措辞） |
 | `os.Executable()` 为符号链接（macOS brew 等） | `EvalSymlinks` 解析后替换真实文件，链接保持有效 |
-| 中断（INT/TERM） | context 取消中止下载；defer 清理 `.part`/staging/临时目录/锁 |
+| 中断（INT/TERM） | 停止请求、重试和版本探测，清理临时文件及自己持有的锁。首次替换操作开始后完成替换或回滚 |
 | 目标目录只读 / staging 创建失败 | 报错退出，提示 Releases 手动下载指引（`https://github.com/chaunsin/netease-cloud-music/releases`），不产生半成品 |
 | Windows 替换中途失败 | 回滚 `.old`；无法回滚则报错 + 手动指引 |
-| Windows target 缺失（上次替换中途失败残留） | 跳过移开步骤直接换入，自愈并清掉 `.old` 阻塞 |
+| Windows target 缺失 | 直接换入。成功后清理已有 `.old`，失败时保留原备份 |
 | Windows 运行中升级 `.old` 删除失败 | 新二进制已就位，仅告警并视为成功，残留由下次升级覆盖 |
 | 下载/归档条目超过大小上限 | 拒绝该路由（checksums 1 MiB、归档及条目 256 MiB） |
 | 归档路径穿越条目（`../`、绝对路径） | 拒绝该路由 |
@@ -419,9 +407,9 @@ N/A。命令匿名访问公开 GitHub Releases，无凭据交互。代理前缀�
 
 ### 8.2 Optimization Strategy
 
-- 版本比较先于下载：本地不落后时零流量退出
+- 版本比较先于下载。本地不落后时跳过临时目录创建和资产下载
 - 路由尝试顺序固定"镜像优先、直连兜底"，首个可用路由即完成全部步骤
-- 归档流式解压（`io` 流式读取 tar/zip 条目），不整包载入内存；`.part` 直接用于 SHA-256 计算（边写边哈希或复用文件，避免二次读盘）
+- `copyWithSHA256` 在写入归档时计算摘要。解包时识别 `.tar.gz.part` 和 `.zip.part` 并流式提取可执行文件
 - 锁仅覆盖安装阶段（短临界区），下载阶段不持锁
 
 ### 8.3 Database Considerations
@@ -432,18 +420,18 @@ N/A（无数据库）。
 
 ## 9. Testing Strategy
 
-### 9.1 Unit Tests（纯函数，无网络）
+### 9.1 Unit Tests（离线）
 
 | 函数 | 覆盖点 |
 |------|--------|
-| `compareSemver` | 脚本黄金向量 + 前导零（`01.2.3` 非法）、大数、预发布数字/字母混合、build 忽略、非法输入 error |
+| `parseSemver` 和 `(*semver).Compare` | 脚本黄金向量 + 前导零（`01.2.3` 非法）、大数、预发布数字/字母混合、build 忽略、非法输入 error |
 | `assetName` | GoReleaser 全矩阵（12 架构 × 6 OS 抽样全组合）+ 不支持平台 error；Windows 扩展名 zip |
-| `parseVersionLine` | 标准输出（含 ASCII art title 多行）、无 Version 行、空白变体 |
+| `binaryVersion` | 标准输出（含 ASCII art title 多行）、无 Version 行、空白变体 |
 | `checksumFromManifest` | 合法、缺条目、非法 hex、多余列、CRLF、空行 |
 | `validateProxy` | 脚本非法清单（`http://`、无主机、`user@`、端口 0/65536/非数字、空 host）+ 合法路径前缀（`https://proxy.example/private-token/`） |
 | `routeName` | 脱敏：路径/query/userinfo 不出现（对齐脚本测试向量 `https://user:secret@proxy.example:8443/private/token?access=hidden` → `HTTPS proxy proxy.example:8443`） |
 | tag 提取 | 直连/代理前缀/代理跳回直连三形态；外部仓库、额外路径、query 拒绝 |
-| `replaceExecutable` | Unix：rename 覆盖已有目标；Windows 分支：通过包级 `windowsReplace` 注入强制启用后以普通文件验证三步序列与回滚（见 9.3 说明） |
+| `install` 与 `replaceWindowsExecutable` | 验证 Unix 原子替换、Windows 三步替换及回滚失败的双重错误 |
 
 ### 9.2 Integration Tests（httptest，离线）
 
@@ -457,19 +445,23 @@ N/A（无数据库）。
 6. **哈希不匹配**：首代理返回篡改归档 → 切路由成功；全部失败 → 报错且现有二进制不变（AC-005）
 7. **仅直连**：`--proxy ""` → 断言 fake 代理零请求（AC-006）
 8. **版本复核失败**：归档内二进制版本不符 → 切路由（AC-007）
-9. **锁占用**：预创建锁目录 → 快速失败且不删除他人锁（AC-008 单侧；并发双进程由 10 覆盖）
+9. **锁占用**：预创建锁目录 → 快速失败且不删除他人锁（AC-008）
 10. **非法代理**：`--proxy "http://user:pass@host"` → 快速失败，零网络请求（AC-009）
 11. **只读目录**：目标目录 chmod 0500（非 root 下有效）→ 报错 + 手动指引（AC-010）
 12. **锁内复查**：staging 校验完成后模拟目标被更新 → 拒绝覆盖（对齐脚本 `test_concurrent_upgrade_does_not_downgrade`）
 13. **中断清理**：cancel ctx → 断言无 `.part`/staging/锁残留
+14. 注入版本探测超时，验证本地检查和锁内复查中止安装，候选超时切换路由。暂存文件已消失时也可继续回退。
+15. 在锁目录内创建文件模拟解锁失败，验证程序已经换入，命令报告清理错误且没有成功提示。
+16. 模拟本地归档在解包前消失，验证保留文件系统错误并停止后续下载。
 
-并发测试（AC-008 双进程）：两个 goroutine 同时执行安装阶段，断言一胜一败，不使用时间 sleep 碰运气（channel 同步）。
+并发测试通过 channel 在版本复查处暂停持锁安装器，验证另一个安装器无法取锁或删除他人锁。持锁者取消时须保留原程序并释放锁。测试使用普通文件，不依赖 Bash 或终端输出时序。
 
 ### 9.3 Edge Case Tests
 
-- Windows 替换序列：`replaceExecutable` 的 Windows 分支在非 Windows 平台通过临时覆盖包级 `windowsReplace` 强制启用后验证"rename→rename→remove"序列与失败回滚（与 `removeFile` 注入同模式，注入类测试不得并行）；真实 Windows 上运行中替换需人工验证（见 §11.2）
-- Windows target 缺失：断言直接换入成功（自愈），`.old` 不残留
-- Windows `.old` 删除失败：注入 `removeFile` 返回错误 → 告警输出、替换结果视为成功，`.old` 残留由下次升级覆盖
+- 用模拟 HTTP Transport 验证 HEAD 和 GET 的跨域重定向不转发来源地址，保留 HTTPS 及跳转次数限制。
+- 在任意平台调用 `replaceWindowsExecutable` 并传入文件操作，验证正常替换、回滚成功及回滚失败。运行中的 exe 文件占用仍需在真实 Windows 上验证。
+- Windows target 缺失时预置 `.old`，分别验证成功后清理、换入失败后保留、删除失败只告警。
+- Windows `.old` 删除失败：传入返回错误的 `remove` 函数 → 告警输出、替换结果视为成功，`.old` 残留由下次升级覆盖
 - 下载大小上限：Content-Length 预检与流式超限（`io.LimitReader`）均报错且不残留 `.part`；解包条目超限拒绝该路由（tar.gz 与 zip）
 - 符号链接 `os.Executable`：用 t.TempDir 内 symlink 指向真实二进制模拟，断言替换后链接仍指向新版本
 - 归档路径穿越条目（`../evil`）拒绝
@@ -505,9 +497,9 @@ N/A（无数据库）。
 实现顺序尊重依赖关系：
 
 1. **P1 骨架**：`update.go` 命令结构、flag、帮助文本、`ncmctl.go` 注册、契约测试条目
-2. **P2 纯函数层**：`assetName` / `parseVersionLine` / `compareSemver` / `validateProxy` / `routeName` / `checksumFromManifest` + 单元测试（先写测试与脚本向量对齐）
+2. **P2 纯函数层**：`assetName` / `binaryVersion` / `parseSemver` 和 `(*semver).Compare` / `validateProxy` / `routeName` / `checksumFromManifest` + 单元测试（先写测试与脚本向量对齐）
 3. **P3 网络层**：专用 HTTP client（超时/HTTPS 强制/最终 URL 捕获）、`resolveLatestVersion`、下载与校验流程（`downloadAndVerify`）+ httptest 集成测试
-4. **P4 安装层**：锁、锁内复查、`replaceExecutable` 双平台实现、信号清理、`install` 编排
+4. **P4 安装层**：锁、锁内复查、`replaceWindowsExecutable` 与 Unix rename、信号清理、`install` 编排
 5. **P5 收尾**：全量测试 + race、`docs/usage.md` 表格补充、`git diff --check`、`make lint`
 
 ### 10.2 Issue Mapping

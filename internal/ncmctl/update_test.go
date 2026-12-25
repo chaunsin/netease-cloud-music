@@ -17,12 +17,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -54,8 +57,15 @@ func TestCompareSemver(t *testing.T) {
 		{name: "identical", left: "1.2.3", right: "1.2.3", want: 0},
 		{name: "identical prerelease", left: "v1.2.3-rc.1", right: "1.2.3-rc.1", want: 0},
 		{name: "build metadata ignored", left: "1.2.3-rc.1+build.5", right: "1.2.3-rc.1", want: 0},
+		{name: "hyphens in build metadata", left: "1.2.3+build-7", right: "1.2.3", want: 0},
+		{name: "Go pseudo-version", left: "v1.2.4-0.20261225042521-112051d33293+dirty", right: "v1.2.3", want: 1},
+		{name: "huge numeric prerelease", left: "1.2.3-99999999999999999999", right: "1.2.3-100000000000000000000", want: -1},
 		{name: "big numbers", left: "999999999999999999999.0.0", right: "1.0.0", want: 1},
 		{name: "leading zeros invalid", left: "1.02.3", right: "1.2.3", errMsg: "invalid SemVer"},
+		{name: "zero prerelease", left: "v1.2.3-0", right: "1.2.3-1", want: -1},
+		{name: "alphanumeric prerelease", left: "1.2.3-rc.01a+001", right: "1.2.3-rc.01a", want: 0},
+		{name: "leading zero in prerelease", left: "v1.2.3-01", errMsg: "invalid SemVer"},
+		{name: "leading zero after dot", left: "1.2.3-rc.00+1", errMsg: "invalid SemVer"},
 		{name: "missing minor", left: "1.2", right: "1.2.3", errMsg: "invalid SemVer"},
 		{name: "not a version", left: "abc", right: "1.2.3", errMsg: "invalid SemVer"},
 		{name: "empty", left: "", right: "1.2.3", errMsg: "invalid SemVer"},
@@ -130,6 +140,11 @@ func TestValidateProxy(t *testing.T) {
 		"https://example.com:0/",
 		"https://example.com:65536/",
 		"https://example.com:not-a-port/",
+		"https://example.com:/",
+		"https://example.com/path?token=hidden",
+		"https://example.com/path?",
+		"https://example.com/path#fragment",
+		"https://example.com/path#",
 	}
 	for _, prefix := range invalid {
 		_, err := validateProxy(prefix)
@@ -143,6 +158,10 @@ func TestValidateProxy(t *testing.T) {
 	got, err = validateProxy("https://proxy.example")
 	require.NoError(t, err)
 	require.Equal(t, "https://proxy.example/", got)
+
+	got, err = validateProxy("HTTPS://proxy.example/a%2Fb///")
+	require.NoError(t, err)
+	require.Equal(t, "https://proxy.example/a%2Fb/", got)
 
 	_, err = validateProxy("https://user:secret@proxy.example/")
 	require.Error(t, err)
@@ -181,6 +200,8 @@ func TestVersionFromReleaseURL(t *testing.T) {
 		{name: "extra path", releaseURL: githubRepoURL + "/releases/tag/v1.2.3/notes", errMsg: "invalid release tag"},
 		{name: "query", releaseURL: githubRepoURL + "/releases/tag/v1.2.3?x=1", errMsg: "invalid release tag"},
 		{name: "tag without v", releaseURL: githubRepoURL + "/releases/tag/1.2.3", errMsg: "invalid release tag"},
+		{name: "numeric prerelease leading zero", releaseURL: releaseTagPrefix + "v1.2.3-rc.01", errMsg: "invalid release tag"},
+		{name: "alphanumeric prerelease and build", releaseURL: releaseTagPrefix + "v1.2.3-01a+001", want: "v1.2.3-01a+001"},
 	}
 
 	for _, tt := range tests {
@@ -199,11 +220,10 @@ func TestVersionFromReleaseURL(t *testing.T) {
 	}
 }
 
-// The following tests exercise the Windows branch of replaceExecutable on any
-// platform by temporarily overriding the package-level windowsReplace hook,
-// mirroring the removeFile injection used below. They mutate package state and
-// therefore must not run in parallel with other tests.
+// Inject only the Windows file operations so the rollback paths run on every platform.
 func TestReplaceExecutableWindows(t *testing.T) {
+	t.Parallel()
+
 	u, _, _ := newUpdateHarness(t)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "ncmctl")
@@ -212,12 +232,7 @@ func TestReplaceExecutableWindows(t *testing.T) {
 	require.NoError(t, os.WriteFile(target, []byte("old"), 0o600))
 	require.NoError(t, os.WriteFile(staged, []byte("new"), 0o600))
 
-	original := windowsReplace
-	windowsReplace = true
-
-	t.Cleanup(func() { windowsReplace = original })
-
-	require.NoError(t, u.replaceExecutable(target, staged))
+	require.NoError(t, u.replaceWindowsExecutable(target, staged, os.Rename, os.Remove))
 
 	content, err := os.ReadFile(target)
 	require.NoError(t, err)
@@ -228,19 +243,16 @@ func TestReplaceExecutableWindows(t *testing.T) {
 }
 
 func TestReplaceExecutableWindowsRollback(t *testing.T) {
+	t.Parallel()
+
 	u, _, _ := newUpdateHarness(t)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "ncmctl")
 	require.NoError(t, os.WriteFile(target, []byte("old"), 0o600))
-	staged := filepath.Join(filepath.Join(t.TempDir(), "missing"), "staged")
+	staged := filepath.Join(t.TempDir(), "missing", "staged")
 
-	original := windowsReplace
-	windowsReplace = true
-
-	t.Cleanup(func() { windowsReplace = original })
-
-	err := u.replaceExecutable(target, staged)
-	require.Error(t, err)
+	err := u.replaceWindowsExecutable(target, staged, os.Rename, os.Remove)
+	require.ErrorContains(t, err, "stage new binary")
 
 	content, readErr := os.ReadFile(target)
 	require.NoError(t, readErr)
@@ -250,19 +262,46 @@ func TestReplaceExecutableWindowsRollback(t *testing.T) {
 	require.True(t, os.IsNotExist(statErr))
 }
 
+func TestReplaceExecutableWindowsRollbackFailure(t *testing.T) {
+	t.Parallel()
+
+	u, _, _ := newUpdateHarness(t)
+	target := filepath.Join(t.TempDir(), "ncmctl.exe")
+	require.NoError(t, os.WriteFile(target, []byte("old"), 0o600))
+
+	stageErr := errors.New("replacement failed")
+	rollbackErr := errors.New("restore failed")
+	rename := func(from, to string) error {
+		switch from {
+		case target:
+			return os.Rename(from, to)
+		case target + ".old":
+			return rollbackErr
+		default:
+			return stageErr
+		}
+	}
+
+	err := u.replaceWindowsExecutable(target, "staged", rename, os.Remove)
+	require.ErrorIs(t, err, stageErr)
+	require.ErrorIs(t, err, rollbackErr)
+	require.ErrorContains(t, err, target+".old")
+	content, readErr := os.ReadFile(target + ".old")
+	require.NoError(t, readErr)
+	require.Equal(t, "old", string(content))
+}
+
 func TestReplaceExecutableWindowsMissingTarget(t *testing.T) {
+	t.Parallel()
+
 	u, _, _ := newUpdateHarness(t)
 	dir := t.TempDir()
 	target := filepath.Join(dir, "missing")
 	staged := filepath.Join(dir, ".staged")
 	require.NoError(t, os.WriteFile(staged, []byte("new"), 0o600))
+	require.NoError(t, os.WriteFile(target+".old", []byte("previous"), 0o600))
 
-	original := windowsReplace
-	windowsReplace = true
-
-	t.Cleanup(func() { windowsReplace = original })
-
-	require.NoError(t, u.replaceExecutable(target, staged))
+	require.NoError(t, u.replaceWindowsExecutable(target, staged, os.Rename, os.Remove))
 
 	content, err := os.ReadFile(target)
 	require.NoError(t, err)
@@ -272,41 +311,45 @@ func TestReplaceExecutableWindowsMissingTarget(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 }
 
-// TestReplaceExecutableWindowsOldRemoveWarning verifies that a failure to
-// remove the superseded binary (the running process always locks the old
-// executable on Windows) is downgraded to a warning while the replacement is
-// treated as successful, leaving the leftover for the next update to cover.
-// It mutates the package-level removeFile and windowsReplace hooks and
-// therefore must not run in parallel with other tests.
+func TestReplaceExecutableWindowsRecoveryFailurePreservesBackup(t *testing.T) {
+	t.Parallel()
+
+	u, _, _ := newUpdateHarness(t)
+	target := filepath.Join(t.TempDir(), "ncmctl.exe")
+	require.NoError(t, os.WriteFile(target+".old", []byte("previous"), 0o600))
+	err := u.replaceWindowsExecutable(target, target+".missing", os.Rename, os.Remove)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	data, err := os.ReadFile(target + ".old")
+	require.NoError(t, err)
+	require.Equal(t, "previous", string(data))
+}
+
+// TestReplaceExecutableWindowsOldRemoveWarning covers a locked backup during
+// both a regular upgrade and recovery after a previous interrupted upgrade.
 func TestReplaceExecutableWindowsOldRemoveWarning(t *testing.T) {
-	u, _, errOut := newUpdateHarness(t)
-	dir := t.TempDir()
-	target := filepath.Join(dir, "ncmctl")
-	staged := filepath.Join(dir, ".staged")
+	t.Parallel()
 
-	require.NoError(t, os.WriteFile(target, []byte("old"), 0o600))
-	require.NoError(t, os.WriteFile(staged, []byte("new"), 0o600))
+	for _, oldName := range []string{"ncmctl.exe", "ncmctl.exe.old"} {
+		t.Run(oldName, func(t *testing.T) {
+			t.Parallel()
 
-	originalRemove := removeFile
-	removeFile = func(string) error { return errors.New("simulated removal failure") }
+			u, _, errOut := newUpdateHarness(t)
+			dir := t.TempDir()
+			target := filepath.Join(dir, "ncmctl.exe")
+			staged := filepath.Join(dir, ".staged")
+			require.NoError(t, os.WriteFile(filepath.Join(dir, oldName), []byte("old"), 0o600))
+			require.NoError(t, os.WriteFile(staged, []byte("new"), 0o600))
 
-	t.Cleanup(func() { removeFile = originalRemove })
+			remove := func(string) error { return fs.ErrPermission }
+			require.NoError(t, u.replaceWindowsExecutable(target, staged, os.Rename, remove))
 
-	originalWindows := windowsReplace
-	windowsReplace = true
-
-	t.Cleanup(func() { windowsReplace = originalWindows })
-
-	require.NoError(t, u.replaceExecutable(target, staged))
-
-	content, readErr := os.ReadFile(target)
-	require.NoError(t, readErr)
-	require.Equal(t, "new", string(content))
-
-	_, statErr := os.Stat(target + ".old")
-	require.NoError(t, statErr)
-
-	require.Contains(t, errOut.String(), "The previous binary could not be removed ("+target+".old)")
+			content, err := os.ReadFile(target)
+			require.NoError(t, err)
+			require.Equal(t, "new", string(content))
+			require.FileExists(t, target+".old")
+			require.Contains(t, errOut.String(), "The previous binary could not be removed ("+target+".old)")
+		})
+	}
 }
 
 func TestDownloadFileSizeLimit(t *testing.T) {
@@ -341,7 +384,7 @@ func TestDownloadFileSizeLimit(t *testing.T) {
 			t.Cleanup(server.Close)
 
 			dest := filepath.Join(t.TempDir(), "out.part")
-			err := (&Update{}).downloadFile(context.Background(), server.Client(), server.URL, dest, time.Second, 1024)
+			_, err := downloadFile(t.Context(), server.Client(), server.URL, dest, time.Second, 1024)
 			require.Error(t, err)
 			require.ErrorContains(t, err, "size limit")
 
@@ -422,6 +465,68 @@ func TestNewUpdateHTTPClientRejectsNonHTTPSRedirect(t *testing.T) {
 	require.ErrorContains(t, err, "redirect to a non-HTTPS URL")
 }
 
+func TestUpdateRedirectLimit(t *testing.T) {
+	t.Parallel()
+
+	client := newUpdateHTTPClient()
+	transport, ok := client.Transport.(*http.Transport)
+	require.True(t, ok)
+	require.Nil(t, transport.Proxy)
+	require.True(t, transport.ForceAttemptHTTP2)
+	require.Positive(t, transport.IdleConnTimeout)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodHead, releaseLatestURL, http.NoBody)
+	require.NoError(t, err)
+	require.NoError(t, client.CheckRedirect(req, make([]*http.Request, 9)))
+	require.ErrorContains(t, client.CheckRedirect(req, make([]*http.Request, 10)), "10 redirects")
+}
+
+func TestUpdateRedirectOmitsProxyPath(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{http.MethodHead, http.MethodGet} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+
+			client := newUpdateHTTPClient()
+
+			var headers []string
+
+			client.Transport = mediaRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				resp := &http.Response{Request: req, StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}
+				if req.URL.Host == "mirror.example" {
+					resp.StatusCode = http.StatusFound
+					resp.Header.Set("Location", releaseTagPrefix+"v1.2.3")
+				} else {
+					headers = append(headers, req.Referer())
+				}
+				return resp, nil
+			})
+
+			req, err := http.NewRequestWithContext(t.Context(), method, "https://mirror.example/private-path/"+releaseLatestURL, http.NoBody)
+			require.NoError(t, err)
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			require.Equal(t, []string{""}, headers)
+		})
+	}
+}
+
+func TestWriteStagedBinaryReadFailure(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	src := io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	staged, err := writeStagedBinary(dir, src, 1024)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.Empty(t, staged)
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
 func TestExtractBinaryFromArchive(t *testing.T) {
 	t.Parallel()
 
@@ -439,6 +544,8 @@ func TestExtractBinaryFromArchive(t *testing.T) {
 		{name: "symlink entry", entries: []archiveEntry{{name: "ncmctl", mode: 0o755, symlink: "/usr/bin/ncmctl"}}, archiveExt: "tar.gz", errMsg: "does not contain"},
 		{name: "empty archive", entries: nil, archiveExt: "tar.gz", errMsg: "does not contain"},
 		{name: "valid zip", entries: []archiveEntry{{name: "ncmctl", mode: 0o755, content: valid}}, archiveExt: "zip"},
+		{name: "downloaded zip", entries: []archiveEntry{{name: "ncmctl.exe", mode: 0o755, content: valid}}, archiveExt: "zip.part"},
+		{name: "downloaded tar.gz", entries: []archiveEntry{{name: "ncmctl", mode: 0o755, content: valid}}, archiveExt: "tar.gz.part"},
 		{name: "directory entry zip", entries: []archiveEntry{{name: "ncmctl/", mode: 0o755, content: nil}}, archiveExt: "zip", errMsg: "does not contain"},
 	}
 
@@ -448,8 +555,13 @@ func TestExtractBinaryFromArchive(t *testing.T) {
 
 			archivePath := filepath.Join(t.TempDir(), "release."+tt.archiveExt)
 
+			binaryName := "ncmctl"
+			if tt.archiveExt == "zip.part" {
+				binaryName = "ncmctl.exe"
+			}
+
 			var data []byte
-			if tt.archiveExt == "zip" {
+			if strings.HasPrefix(tt.archiveExt, "zip") {
 				data = makeZip(t, tt.entries)
 			} else {
 				data = makeTarGz(t, tt.entries)
@@ -457,7 +569,7 @@ func TestExtractBinaryFromArchive(t *testing.T) {
 
 			require.NoError(t, os.WriteFile(archivePath, data, 0o600))
 
-			staged, err := extractBinaryFromArchive(archivePath, t.TempDir(), "ncmctl", archiveMaxSize)
+			staged, err := extractBinaryFromArchive(archivePath, t.TempDir(), binaryName, archiveMaxSize)
 			if tt.errMsg != "" {
 				require.ErrorContains(t, err, tt.errMsg)
 				return
@@ -469,7 +581,11 @@ func TestExtractBinaryFromArchive(t *testing.T) {
 
 			info, statErr := os.Stat(staged)
 			require.NoError(t, statErr)
-			require.Equal(t, fs.FileMode(0o755), info.Mode().Perm())
+			require.True(t, info.Mode().IsRegular())
+
+			if runtime.GOOS != "windows" {
+				require.Equal(t, fs.FileMode(0o755), info.Mode().Perm())
+			}
 
 			content, readErr := os.ReadFile(staged)
 			require.NoError(t, readErr)
@@ -484,88 +600,67 @@ func TestBinaryVersion(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ncmctl")
 	writeVersionScript(t, path, "v1.2.3")
 
-	got, err := binaryVersion(path)
+	got, err := binaryVersion(t.Context(), path)
 	require.NoError(t, err)
 	require.Equal(t, "v1.2.3", got)
 
-	writeRawScript(t, path, "#!/usr/bin/env bash\necho ncmctl\n")
-	_, err = binaryVersion(path)
+	writeRawScript(t, path, "#!/bin/sh\necho ncmctl\n")
+	_, err = binaryVersion(t.Context(), path)
 	require.ErrorContains(t, err, "no Version line found")
 
-	writeRawScript(t, path, "#!/usr/bin/env bash\necho 'Version: '\n")
-	_, err = binaryVersion(path)
+	writeRawScript(t, path, "#!/bin/sh\necho 'Version: '\n")
+	_, err = binaryVersion(t.Context(), path)
 	require.ErrorContains(t, err, "no Version line found")
 }
 
 func TestExecBinaryOutputETXTBSY(t *testing.T) {
 	t.Parallel()
 
-	t.Run("retries transient ETXTBSY until success", func(t *testing.T) {
-		t.Parallel()
+	busy := &os.PathError{Op: "fork/exec", Path: "ncmctl", Err: syscall.ETXTBSY}
 
-		var (
-			attempts int
-			delays   []time.Duration
-		)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
 
-		out, err := execBinaryOutput(func() ([]byte, error) {
-			attempts++
-			if attempts < 3 {
-				return nil, &os.PathError{Op: "fork/exec", Path: "ncmctl", Err: syscall.ETXTBSY}
+		var calls []time.Duration
+
+		out, err := execBinaryOutput(t.Context(), func() ([]byte, error) {
+			calls = append(calls, time.Since(start))
+			if len(calls) < 3 {
+				return nil, busy
 			}
 			return []byte("Version: v1.2.3\n"), nil
-		}, func(d time.Duration) {
-			delays = append(delays, d)
 		})
-
 		require.NoError(t, err)
 		require.Equal(t, []byte("Version: v1.2.3\n"), out)
-		require.Equal(t, 3, attempts)
-		require.Equal(t, []time.Duration{binaryVersionRetryDelay, 2 * binaryVersionRetryDelay}, delays)
-	})
+		require.Equal(t, []time.Duration{0, binaryVersionRetryDelay, 3 * binaryVersionRetryDelay}, calls)
 
-	t.Run("stops after max attempts on persistent ETXTBSY", func(t *testing.T) {
-		t.Parallel()
-
-		var (
-			attempts int
-			delays   []time.Duration
-		)
-
-		_, err := execBinaryOutput(func() ([]byte, error) {
+		attempts := 0
+		_, err = execBinaryOutput(t.Context(), func() ([]byte, error) {
 			attempts++
-			return nil, &os.PathError{Op: "fork/exec", Path: "ncmctl", Err: syscall.ETXTBSY}
-		}, func(d time.Duration) {
-			delays = append(delays, d)
+			return nil, busy
 		})
-
 		require.ErrorIs(t, err, syscall.ETXTBSY)
 		require.Equal(t, binaryVersionAttempts, attempts)
-		require.Len(t, delays, binaryVersionAttempts-1)
-	})
 
-	t.Run("fails fast on non-ETXTBSY errors", func(t *testing.T) {
-		t.Parallel()
-
-		var (
-			attempts int
-			delays   []time.Duration
-		)
-
-		_, err := execBinaryOutput(func() ([]byte, error) {
+		attempts = 0
+		_, err = execBinaryOutput(t.Context(), func() ([]byte, error) {
 			attempts++
 			return nil, &os.PathError{Op: "fork/exec", Path: "ncmctl", Err: syscall.ENOENT}
-		}, func(d time.Duration) {
-			delays = append(delays, d)
 		})
-
 		require.ErrorIs(t, err, syscall.ENOENT)
 		require.Equal(t, 1, attempts)
-		require.Empty(t, delays)
+
+		ctx, cancel := context.WithTimeout(t.Context(), binaryVersionRetryDelay/2)
+		defer cancel()
+
+		start = time.Now()
+		_, err = execBinaryOutput(ctx, func() ([]byte, error) { return nil, busy })
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, binaryVersionRetryDelay/2, time.Since(start))
 	})
 }
 
-func TestCheckUpToDate(t *testing.T) {
+func TestShouldInstall(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -580,7 +675,6 @@ func TestCheckUpToDate(t *testing.T) {
 		{name: "newer installed", installed: "v2.0.0", latest: "v1.2.3", stdoutHas: "Installed version v2.0.0 is newer than GitHub Release v1.2.3; skipping downgrade."},
 		{name: "older installed", installed: "v1.0.0", latest: "v1.2.3", proceed: true, stdoutHas: "Installed version: v1.0.0. A newer version (v1.2.3) is available."},
 		{name: "non semver", installed: "master", latest: "v1.2.3", proceed: true, stderrHas: "Installed version master is not valid SemVer; reinstalling v1.2.3."},
-		{name: "invalid latest", installed: "v1.0.0", latest: "master", proceed: true, stderrHas: "Installed version master is not valid SemVer; reinstalling master."},
 	}
 
 	for _, tt := range tests {
@@ -591,7 +685,8 @@ func TestCheckUpToDate(t *testing.T) {
 			target := filepath.Join(t.TempDir(), "ncmctl")
 			writeVersionScript(t, target, tt.installed)
 
-			proceed := u.checkUpToDate(&updateState{target: target, latest: tt.latest})
+			proceed, err := u.shouldInstall(t.Context(), &updateState{target: target, latest: tt.latest})
+			require.NoError(t, err)
 
 			require.Equal(t, tt.proceed, proceed)
 
@@ -606,16 +701,27 @@ func TestCheckUpToDate(t *testing.T) {
 	}
 }
 
-func TestCheckUpToDateUnreadableBinary(t *testing.T) {
+func TestShouldInstallUnreadableBinary(t *testing.T) {
 	t.Parallel()
 
 	u, _, errOut := newUpdateHarness(t)
 	target := filepath.Join(t.TempDir(), "missing")
 
-	proceed := u.checkUpToDate(&updateState{target: target, latest: "v1.2.3"})
+	proceed, err := u.shouldInstall(t.Context(), &updateState{target: target, latest: "v1.2.3"})
+	require.NoError(t, err)
 
 	require.True(t, proceed)
 	require.Contains(t, errOut.String(), "Unable to read the installed version; reinstalling.")
+}
+
+func TestShouldInstallRejectsInvalidRelease(t *testing.T) {
+	t.Parallel()
+
+	u, _, errOut := newUpdateHarness(t)
+	proceed, err := u.shouldInstall(t.Context(), &updateState{latest: "master"})
+	require.ErrorContains(t, err, "invalid GitHub release version")
+	require.False(t, proceed)
+	require.Empty(t, errOut.String())
 }
 
 func TestUpdateUpgrade(t *testing.T) {
@@ -637,12 +743,98 @@ func TestUpdateUpgrade(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 }
 
+func TestUpdateReportsReleaseLockFailureAfterReplacement(t *testing.T) {
+	t.Parallel()
+
+	s := newUpdateScenario(t, "v1.0.0")
+	target := s.resolvedTarget(t)
+	lock := filepath.Join(filepath.Dir(target), installLockName)
+	s.u.probeVersion = func(_ context.Context, name string) (string, error) {
+		if name != target {
+			return "v1.2.3", nil
+		}
+
+		if _, err := os.Stat(lock); err == nil {
+			// 模拟锁目录出现其他文件，替换成功但解锁失败。
+			require.NoError(t, os.WriteFile(filepath.Join(lock, "marker"), nil, 0o600))
+		}
+		return "v1.0.0", nil
+	}
+
+	err := s.run(t)
+	require.ErrorContains(t, err, "was installed at")
+	require.ErrorContains(t, err, "cleanup failed")
+	require.ErrorContains(t, err, "release installation lock")
+	require.NotContains(t, s.out.String(), "installed successfully")
+	require.NotContains(t, s.out.String(), "Restart ncmctl")
+	require.FileExists(t, filepath.Join(lock, "marker"))
+
+	content, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, versionScript("v1.2.3"), string(content))
+}
+
+func TestUpdateInstalledVersionTimeout(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name     string
+		locked   bool
+		probeErr error
+	}{
+		{"before download", false, context.DeadlineExceeded},
+		{"locked recheck", true, context.DeadlineExceeded},
+		{"open output pipe", true, exec.ErrWaitDelay},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := newUpdateScenario(t, "v1.0.0")
+			target := s.resolvedTarget(t)
+			lock := filepath.Join(filepath.Dir(target), installLockName)
+			s.u.probeVersion = func(_ context.Context, name string) (string, error) {
+				if name != target {
+					return "v1.2.3", nil
+				}
+
+				if _, err := os.Stat(lock); tt.locked && os.IsNotExist(err) {
+					return "v1.0.0", nil
+				}
+				return "", tt.probeErr
+			}
+
+			st := &updateState{routes: []string{s.f.server.URL + "/"}, target: target}
+			err := s.u.run(t.Context(), st)
+			require.ErrorIs(t, err, tt.probeErr)
+			require.NotContains(t, s.out.String(), "installed successfully")
+			require.NoDirExists(t, lock)
+
+			_, _, archives := s.f.counts()
+			if tt.locked {
+				require.Equal(t, 1, archives)
+				require.NotEmpty(t, st.staged)
+				require.NoFileExists(t, st.staged)
+				require.NoDirExists(t, st.tempDir)
+			} else {
+				require.Zero(t, archives)
+				require.Empty(t, st.tempDir)
+			}
+
+			content, err := os.ReadFile(target)
+			require.NoError(t, err)
+			require.Equal(t, versionScript("v1.0.0"), string(content))
+		})
+	}
+}
+
 func TestUpdateUpToDate(t *testing.T) {
 	t.Parallel()
 
 	s := newUpdateScenario(t, "v1.2.3")
 
-	require.NoError(t, s.run(t))
+	st := &updateState{routes: []string{s.f.server.URL + "/"}, target: s.target}
+	require.NoError(t, s.u.run(t.Context(), st))
+	require.Empty(t, st.tempDir)
 	require.Contains(t, s.out.String(), "ncmctl is up-to-date (version: v1.2.3).")
 
 	head, checksum, archive := s.f.counts()
@@ -780,45 +972,101 @@ func TestUpdateBinaryVersionMismatchFallback(t *testing.T) {
 	require.Contains(t, errOut.String(), "Downloaded binary version v0.0.0 does not match release v1.2.3 via "+routeName(routes[0])+".")
 }
 
-func TestUpdateChecksumManifestVariants(t *testing.T) {
+func TestUpdateRejectedCandidateFallback(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name     string
-		manifest func(checksum, asset string) string
-		errMsg   string
-	}{
-		{name: "uppercase normalized", manifest: func(checksum, asset string) string {
-			return strings.ToUpper(checksum) + "  " + asset + "\n"
-		}},
-		{name: "short hash rejected", manifest: func(_, asset string) string {
-			return strings.Repeat("a", 63) + "  " + asset + "\n"
-		}, errMsg: "Unable to download a valid"},
-		{name: "non hex hash rejected", manifest: func(_, asset string) string {
-			return strings.Repeat("g", 64) + "  " + asset + "\n"
-		}, errMsg: "Unable to download a valid"},
-		{name: "missing entry rejected", manifest: func(checksum, _ string) string {
-			return checksum + "  ncmctl_Linux_arm64.tar.gz\n"
-		}, errMsg: "Unable to download a valid"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, reason := range []string{"missing candidate", "version timeout", "pipe timeout"} {
+		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
 
 			s := newUpdateScenario(t, "v1.0.0")
-			s.f.checksums = tt.manifest(s.f.checksum, s.f.asset)
+			target := s.resolvedTarget(t)
+			route := s.f.server.URL + "/"
 
-			err := s.run(t)
-			if tt.errMsg != "" {
-				require.ErrorContains(t, err, tt.errMsg)
-				return
+			var rejected string
+
+			s.u.probeVersion = func(_ context.Context, name string) (string, error) {
+				if name == target {
+					return "v1.0.0", nil
+				}
+
+				if rejected != "" {
+					require.NoFileExists(t, rejected)
+					return "v1.2.3", nil
+				}
+
+				rejected = name
+
+				switch reason {
+				case "version timeout":
+					return "", context.DeadlineExceeded
+				case "pipe timeout":
+					return "", exec.ErrWaitDelay
+				default:
+					require.NoError(t, os.Remove(name))
+					return "v0.0.0", nil
+				}
 			}
 
+			err := s.u.run(t.Context(), &updateState{routes: []string{route, route}, target: target})
 			require.NoError(t, err)
-			require.Equal(t, "v1.2.3", mustVersion(t, s.target))
+			require.NotEmpty(t, rejected)
+			require.Contains(t, s.out.String(), "installed successfully")
+
+			_, checksums, archives := s.f.counts()
+			require.Equal(t, 2, checksums)
+			require.Equal(t, 2, archives)
 		})
 	}
+}
+
+func TestChecksumFromManifest(t *testing.T) {
+	t.Parallel()
+
+	const asset = "ncmctl_test.zip"
+
+	digest := strings.Repeat("ab", 32)
+
+	for _, tt := range []struct {
+		name     string
+		manifest string
+		want     string
+	}{
+		{"long line before matching CRLF entry", strings.Repeat("x", 70<<10) + "\r\n\r\n" + digest + "  " + asset + "\r\n", digest},
+		{"uppercase normalized", strings.ToUpper(digest) + "  " + asset + "\n", digest},
+		{"short hash", digest[:63] + "  " + asset, ""},
+		{"non hex hash", strings.Repeat("g", 64) + "  " + asset, ""},
+		{"missing entry", digest + "  other_" + asset, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			filename := filepath.Join(t.TempDir(), "checksums.txt")
+			require.NoError(t, os.WriteFile(filename, []byte(tt.manifest), 0o600))
+
+			got, err := checksumFromManifest(filename, asset)
+			if tt.want == "" {
+				require.ErrorContains(t, err, "no matching SHA-256 checksum")
+			} else {
+				require.NoError(t, err)
+			}
+
+			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestUpdateMissingChecksumSkipsArchive(t *testing.T) {
+	t.Parallel()
+
+	s := newUpdateScenario(t, "v1.0.0")
+	s.f.checksums = s.f.checksum + "  other_" + s.f.asset + "\n"
+	require.ErrorContains(t, s.run(t), "Unable to download a valid")
+
+	_, checksums, archives := s.f.counts()
+	require.Equal(t, 1, checksums)
+	require.Zero(t, archives)
+	require.Equal(t, "v1.0.0", mustVersion(t, s.target))
 }
 
 func TestUpdateLockContention(t *testing.T) {
@@ -850,11 +1098,185 @@ func TestUpdateReadOnlyTargetDir(t *testing.T) {
 	}
 
 	err := s.run(t)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "Unable to download a valid "+s.f.asset+" from any configured route")
-	require.Contains(t, s.errOut.String(), "Unable to stage "+binaryNameForHost()+" in "+targetDir)
-	require.Contains(t, s.errOut.String(), "Manual upgrade: "+releasesURL)
+	require.ErrorIs(t, err, errCreateStaging)
+	require.ErrorContains(t, err, "unable to stage "+binaryNameForHost()+" in "+targetDir)
+	require.ErrorContains(t, err, "Manual upgrade: "+releasesURL)
 	require.Equal(t, "v1.0.0", mustVersion(t, s.target))
+}
+
+func TestUpdateStagingErrorStopsFallback(t *testing.T) {
+	t.Parallel()
+
+	s := newUpdateScenario(t, "v1.0.0")
+	route := s.f.server.URL + "/"
+	st := &updateState{
+		routes:    []string{route, route},
+		latest:    "v1.2.3",
+		asset:     s.f.asset,
+		binary:    binaryNameForHost(),
+		tempDir:   t.TempDir(),
+		targetDir: filepath.Join(t.TempDir(), "missing"),
+	}
+
+	_, err := s.u.downloadAndVerify(t.Context(), s.u.httpClient, st)
+	require.ErrorIs(t, err, errCreateStaging)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, "Manual upgrade: "+releasesURL)
+
+	_, checksum, archive := s.f.counts()
+	require.Equal(t, 1, checksum)
+	require.Equal(t, 1, archive)
+}
+
+func TestUpdateTempFileFailureStopsFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{"checksums", "archive"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+
+			s := newUpdateScenario(t, "v1.0.0")
+			route := s.f.server.URL + "/"
+			st := &updateState{
+				routes:  []string{route, route},
+				latest:  "v1.2.3",
+				asset:   s.f.asset,
+				tempDir: t.TempDir(),
+			}
+
+			name := "ncmctl_1.2.3_checksums.txt"
+			wantArchive := 0
+
+			if file == "archive" {
+				name = st.asset
+				wantArchive = 1
+			}
+
+			// A directory at the output path makes Create fail even when tests run as root.
+			dest := filepath.Join(st.tempDir, name+".part")
+			require.NoError(t, os.Mkdir(dest, 0o700))
+
+			_, err := s.u.downloadAndVerify(t.Context(), s.u.httpClient, st)
+			require.ErrorContains(t, err, dest)
+
+			_, checksum, archive := s.f.counts()
+			require.Equal(t, 1, checksum)
+			require.Equal(t, wantArchive, archive)
+		})
+	}
+}
+
+type removedArchiveBody struct {
+	io.ReadCloser
+
+	filename string
+}
+
+func (r removedArchiveBody) Close() error {
+	return errors.Join(r.ReadCloser.Close(), os.Remove(r.filename))
+}
+
+func TestUpdateArchiveReadFailureStopsFallback(t *testing.T) {
+	t.Parallel()
+
+	s := newUpdateScenario(t, "v1.0.0")
+	route := s.f.server.URL + "/"
+	st := &updateState{routes: []string{route, route}, target: s.target}
+	transport := s.u.httpClient.Transport
+	s.u.httpClient = &http.Client{Transport: mediaRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := transport.RoundTrip(req)
+		if err == nil && strings.HasSuffix(req.URL.Path, st.asset) {
+			// 下载写入并关闭后移走归档，保证错误发生在本地解包读取阶段。
+			resp.Body = removedArchiveBody{ReadCloser: resp.Body, filename: filepath.Join(st.tempDir, st.asset+".part")}
+		}
+		return resp, err
+	})}
+
+	err := s.u.run(t.Context(), st)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorContains(t, err, "local release file")
+	require.NoDirExists(t, st.tempDir)
+
+	_, checksums, archives := s.f.counts()
+	require.Equal(t, 1, checksums)
+	require.Equal(t, 1, archives)
+}
+
+func TestUpdateConcurrentInstall(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		cancel bool
+		want   string
+	}{
+		{name: "install", want: "new"},
+		{name: "cancel before replacement", cancel: true, want: "old"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			first, _, _ := newUpdateHarness(t)
+			second, _, _ := newUpdateHarness(t)
+			dir := t.TempDir()
+			st := updateState{target: filepath.Join(dir, "ncmctl"), targetDir: dir, latest: "v1.2.3", staged: filepath.Join(dir, "first")}
+			other := st
+			other.staged = filepath.Join(dir, "second")
+
+			require.NoError(t, os.WriteFile(st.target, []byte("old"), 0o600))
+			require.NoError(t, os.WriteFile(st.staged, []byte("new"), 0o600))
+			require.NoError(t, os.WriteFile(other.staged, []byte("other"), 0o600))
+
+			// 在持锁复查版本时暂停，不依赖外部解释器、日志内容或调度时序。
+			locked := make(chan struct{})
+			resume := make(chan struct{})
+			first.probeVersion = func(ctx context.Context, _ string) (string, error) {
+				close(locked)
+
+				select {
+				case <-ctx.Done():
+					return "", ctx.Err()
+				case <-resume:
+					return "1.0.0", nil
+				}
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			done := make(chan error, 1)
+
+			go func() {
+				_, err := first.install(ctx, &st)
+				done <- err
+			}()
+
+			select {
+			case <-locked:
+			case err := <-done:
+				t.Fatalf("first installer stopped before version check: %v", err)
+			}
+
+			replaced, err := second.install(t.Context(), &other)
+			require.ErrorContains(t, err, "Unable to acquire installation lock")
+			require.False(t, replaced)
+			require.DirExists(t, filepath.Join(dir, installLockName))
+			require.FileExists(t, other.staged)
+
+			if tt.cancel {
+				cancel()
+				require.ErrorIs(t, <-done, context.Canceled)
+			} else {
+				close(resume)
+				require.NoError(t, <-done)
+			}
+
+			content, err := os.ReadFile(st.target)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, string(content))
+			require.NoDirExists(t, filepath.Join(dir, installLockName))
+		})
+	}
 }
 
 func TestUpdateConcurrentUpgradeRefused(t *testing.T) {
@@ -880,7 +1302,9 @@ func TestUpdateConcurrentUpgradeRefused(t *testing.T) {
 	st.staged = staged
 
 	writeVersionScript(t, s.target, "v2.0.0")
-	require.NoError(t, s.u.install(st))
+	replaced, err := s.u.install(t.Context(), st)
+	require.NoError(t, err)
+	require.False(t, replaced)
 	require.Equal(t, "v2.0.0", mustVersion(t, s.target))
 
 	_, statErr := os.Stat(staged)
@@ -897,18 +1321,60 @@ func TestUpdateCancellation(t *testing.T) {
 	cancel()
 
 	err := s.u.run(ctx, st)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "Unable to resolve the latest GitHub release from any configured route")
-
-	_, statErr := os.Stat(st.tempDir)
-	require.True(t, os.IsNotExist(statErr))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Empty(t, st.tempDir)
+	require.Empty(t, s.errOut.String())
+	head, checksum, archive := s.f.counts()
+	require.Zero(t, head+checksum+archive)
 
 	leftovers, globErr := filepath.Glob(filepath.Join(filepath.Dir(s.target), ".ncmctl.update-*"))
 	require.NoError(t, globErr)
 	require.Empty(t, leftovers)
 
-	_, statErr = os.Stat(filepath.Join(filepath.Dir(s.target), installLockName))
+	_, statErr := os.Stat(filepath.Join(filepath.Dir(s.target), installLockName))
 	require.True(t, os.IsNotExist(statErr))
+}
+
+func TestUpdateCancellationStopsFallback(t *testing.T) {
+	t.Parallel()
+
+	for _, stage := range []string{"latest", "checksums", "archive"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+
+			s := newUpdateScenario(t, "v1.0.0")
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			route := s.f.server.URL + "/"
+			st := &updateState{routes: []string{route, route}, target: s.target}
+			transport := s.u.httpClient.Transport
+			s.u.httpClient = &http.Client{Transport: mediaRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				if stage == "latest" && req.URL.Path == testLatestPath ||
+					stage == "checksums" && strings.HasSuffix(req.URL.Path, "_checksums.txt") ||
+					stage == "archive" && strings.HasSuffix(req.URL.Path, st.asset) {
+					cancel()
+					return nil, ctx.Err()
+				}
+				return transport.RoundTrip(req)
+			})}
+
+			err := s.u.run(ctx, st)
+			require.ErrorIs(t, err, context.Canceled)
+			require.Empty(t, s.errOut.String())
+			require.Equal(t, 1, strings.Count(s.out.String(), "Trying "))
+			require.Equal(t, "v1.0.0", mustVersion(t, s.target))
+
+			if stage == "latest" {
+				require.Empty(t, st.tempDir)
+			} else {
+				require.Equal(t, 1, strings.Count(s.out.String(), "Downloading release checksums"))
+				require.NotEmpty(t, st.tempDir)
+				require.NoDirExists(t, st.tempDir)
+			}
+		})
+	}
 }
 
 func TestUpdateSymlinkExecutable(t *testing.T) {
@@ -953,19 +1419,22 @@ func TestUpdateDirectOnly(t *testing.T) {
 func TestUpdateInvalidProxy(t *testing.T) {
 	t.Parallel()
 
-	u, _, _ := newUpdateHarness(t)
-	require.NoError(t, u.cmd.Flags().Set("proxy", "http://user:pass@host"))
+	for _, tt := range []struct{ proxy, reason string }{
+		{"http://user:secret@host", "scheme must be https"},
+		{"https://proxy.example/path?access=secret", "query and fragment are not allowed"},
+		{"https://proxy.example/path#secret", "query and fragment are not allowed"},
+		{"https://proxy.example:/secret", "invalid port"},
+	} {
+		u, out, errOut := newUpdateHarness(t)
+		rt := &recordingRoundTripper{}
+		u.httpClient = &http.Client{Transport: rt}
+		u.cmd.SetArgs([]string{"--proxy", tt.proxy})
 
-	rt := &recordingRoundTripper{}
-	u.httpClient = &http.Client{Transport: rt}
-
-	err := u.run(context.Background(), &updateState{})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "invalid HTTPS proxy at position 1: scheme must be https")
-
-	rt.mu.Lock()
-	require.Empty(t, rt.urls)
-	rt.mu.Unlock()
+		err := u.cmd.ExecuteContext(t.Context())
+		require.ErrorContains(t, err, "invalid HTTPS proxy at position 1: "+tt.reason)
+		require.NotContains(t, err.Error()+out.String()+errOut.String(), "secret")
+		require.Empty(t, rt.urls)
+	}
 }
 
 type updateScenario struct {
@@ -1039,13 +1508,13 @@ func binaryNameForHost() string {
 func mustVersion(t *testing.T, path string) string {
 	t.Helper()
 
-	version, err := binaryVersion(path)
+	version, err := binaryVersion(t.Context(), path)
 	require.NoError(t, err)
 	return version
 }
 
 func versionScript(version string) string {
-	return "#!/usr/bin/env bash\n" +
+	return "#!/bin/sh\n" +
 		"echo \"ncmctl\"\n" +
 		"echo \" Version: \t" + version + "\"\n" +
 		"echo \" Go version: \tgo1.25.0\"\n" +
