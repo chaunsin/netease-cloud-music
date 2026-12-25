@@ -33,6 +33,7 @@ type FansGroupDetailGetReq struct {
 type FansGroupDetailGetResp struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Msg     string `json:"msg"`
 	Data    struct {
 		FansGroupInfo struct {
 			FansGroupId       string `json:"fansGroupId"`
@@ -151,6 +152,7 @@ type FansGroupMissionAllRespData struct {
 type FansGroupMissionAllResp struct {
 	Code    int                         `json:"code"`
 	Message string                      `json:"message"`
+	Msg     string                      `json:"msg"`
 	Data    FansGroupMissionAllRespData `json:"data"`
 }
 
@@ -186,6 +188,7 @@ type FansGroupFeedRecommendReq struct {
 type FansGroupFeedRecommendResp struct {
 	Code    int                            `json:"code"`
 	Message string                         `json:"message"`
+	Msg     string                         `json:"msg"`
 	Data    FansGroupFeedRecommendRespData `json:"data"`
 }
 
@@ -683,6 +686,7 @@ type FansGroupMissionForwardProgressReq struct {
 type FansGroupMissionForwardProgressResp struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Msg     string `json:"msg"`
 	Data    any    `json:"data"`
 }
 
@@ -730,6 +734,7 @@ type ResourceLikeReq struct {
 type ResourceLikeResp struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Msg     string `json:"msg"`
 }
 
 // ResourceLike 点赞资源 (用于点赞乐迷团笔记).
@@ -777,6 +782,7 @@ type FansGroupUserGroupsGetRespDataGroups struct {
 type FansGroupUserGroupsGetResp struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Msg     string `json:"msg"`
 	Error   bool   `json:"error"`
 	Data    struct {
 		Groups []FansGroupUserGroupsGetRespDataGroups `json:"groups"`
@@ -870,6 +876,7 @@ type FansGroupUserGroupDetailGetRespData struct {
 type FansGroupUserGroupDetailGetResp struct {
 	Code    int                                 `json:"code"`
 	Message string                              `json:"message"`
+	Msg     string                              `json:"msg"`
 	Error   bool                                `json:"error"`
 	Data    FansGroupUserGroupDetailGetRespData `json:"data"`
 }

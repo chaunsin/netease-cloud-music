@@ -135,6 +135,22 @@ func (a *Api) EventDelete(ctx context.Context, req *EventDeleteReq) (*EventDelet
 	return &reply, nil
 }
 
+// BizError 表示 eapi 组合流程内部步骤返回非 200 业务码的错误 (如动态图片上传获取 NOS token 或图片信息失败).
+type BizError struct {
+	Op      string
+	Code    int64
+	Message string
+	Msg     string
+}
+
+func (e *BizError) Error() string {
+	msg := strings.TrimSpace(e.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(e.Msg)
+	}
+	return fmt.Sprintf("%s failed: code=%d, msg=%s", e.Op, e.Code, msg)
+}
+
 // eventImgPicInfo 事件图片信息 (用于动态图片参数).
 type eventImgPicInfo struct {
 	OriginId      string `json:"originId"`
@@ -243,7 +259,12 @@ func (a *Api) uploadEventImage(ctx context.Context, funcName, filePath, uploadNo
 	}
 
 	if tokenReply.Code != 200 {
-		return nil, fmt.Errorf("get nos token failed: code=%d, msg=%s", tokenReply.Code, tokenReply.Message)
+		return nil, &BizError{
+			Op:      "get nos token",
+			Code:    tokenReply.Code,
+			Message: tokenReply.Message,
+			Msg:     tokenReply.Msg,
+		}
 	}
 
 	// Step 2: 上传文件到 NOS
@@ -280,7 +301,12 @@ func (a *Api) uploadEventImage(ctx context.Context, funcName, filePath, uploadNo
 	}
 
 	if imgReply.Code != 200 {
-		return nil, fmt.Errorf("get event img info failed: code=%d, msg=%s", imgReply.Code, imgReply.Message)
+		return nil, &BizError{
+			Op:      "get event img info",
+			Code:    imgReply.Code,
+			Message: imgReply.Message,
+			Msg:     imgReply.Msg,
+		}
 	}
 
 	// 构建 picInfo (实测服务端对 pcSquareId/pcRectangleId/originJpgId 返回独立 ID,

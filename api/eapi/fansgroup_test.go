@@ -127,3 +127,45 @@ func TestFansGroupUserGroupsGetResp(t *testing.T) {
 	assert.Equal(t, "LV.5", g.UserLevel.Segment)
 	assert.Equal(t, int64(6000), g.UserLevel.LevelIntegral)
 }
+
+// TestBizErrorMsgGoldenVectors 覆盖服务端混发 msg/message 时的落值 (message:null 不应吞掉 msg)。
+func TestBizErrorMsgGoldenVectors(t *testing.T) {
+	vectors := []struct {
+		raw     string
+		code    int
+		message string
+		msg     string
+	}{
+		{`{"code":250,"msg":"风险提示文案"}`, 250, "", "风险提示文案"},
+		{`{"code":301,"msg":"需要登录","message":null}`, 301, "", "需要登录"},
+		{`{"code":301,"message":"need login","msg":"备用"}`, 301, "need login", "备用"},
+		{`{"code":200,"message":""}`, 200, "", ""},
+	}
+
+	for _, v := range vectors {
+		t.Run(v.raw, func(t *testing.T) {
+			var like ResourceLikeResp
+			require.NoError(t, json.Unmarshal([]byte(v.raw), &like))
+			assert.Equal(t, v.code, like.Code)
+			assert.Equal(t, v.message, like.Message)
+			assert.Equal(t, v.msg, like.Msg)
+		})
+	}
+
+	// 其余乐迷团外层结构体同样解析 msg
+	var detail FansGroupDetailGetResp
+	require.NoError(t, json.Unmarshal([]byte(`{"code":301,"msg":"需要登录"}`), &detail))
+	assert.Equal(t, "需要登录", detail.Msg)
+
+	var missions FansGroupMissionAllResp
+	require.NoError(t, json.Unmarshal([]byte(`{"code":301,"msg":"需要登录"}`), &missions))
+	assert.Equal(t, "需要登录", missions.Msg)
+
+	var feed FansGroupFeedRecommendResp
+	require.NoError(t, json.Unmarshal([]byte(`{"code":250,"msg":"风控"}`), &feed))
+	assert.Equal(t, "风控", feed.Msg)
+
+	var forward FansGroupMissionForwardProgressResp
+	require.NoError(t, json.Unmarshal([]byte(`{"code":301,"msg":"需要登录"}`), &forward))
+	assert.Equal(t, "需要登录", forward.Msg)
+}
